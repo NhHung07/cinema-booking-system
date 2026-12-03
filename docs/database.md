@@ -16,6 +16,7 @@ erDiagram
         string email UK
         string password_hash
         string full_name
+        string role
         datetime created_at
     }
     MOVIES {
@@ -24,6 +25,7 @@ erDiagram
         text description
         int duration_minutes
         date release_date
+        string poster_url
         datetime created_at
     }
     SHOWTIMES {
@@ -58,15 +60,15 @@ erDiagram
 
 | Bảng | Primary key | Foreign key | Constraint / mục đích |
 | --- | --- | --- | --- |
-| `users` | `id` | — | `email` unique: một account cho mỗi email. Chỉ lưu Argon2 password hash. |
-| `movies` | `id` | — | Movie catalogue. |
+| `users` | `id` | — | `email` unique: một account cho mỗi email. Chỉ lưu Argon2 password hash. Trường `role` ('user' / 'admin') xác định quyền hạn. |
+| `movies` | `id` | — | Movie catalogue. Cột `poster_url` lưu URL/đường dẫn ảnh bìa của phim. |
 | `showtimes` | `id` | `movie_id → movies.id` | Một screening thuộc về một movie và có room name. |
 | `seats` | `id` | — | `UNIQUE(room_name, row, number)` ngăn hai physical seat có cùng label trong một room. |
 | `bookings` | `id` | `user_id → users.id`, `showtime_id → showtimes.id` | Lưu confirmed hoặc cancelled booking. |
 | `booking_seats` | `id` | `booking_id → bookings.id`, `showtime_id → showtimes.id`, `seat_id → seats.id` | `UNIQUE(showtime_id, seat_id)` ngăn một seat được allocate hai lần trong cùng screening. |
 | `booking_idempotency` | `(user_id, key)` | `user_id → users.id`, `booking_id → bookings.id` | Giữ dấu vân tay yêu cầu và bản chụp phản hồi tạo đơn thành công. |
 
-Migration `0002_booking_idempotency` thêm bảng riêng. API ghi key, booking, ghế và bản chụp trong cùng một transaction. PostgreSQL điều phối yêu cầu cùng key qua khóa chính ghép. Yêu cầu thua đọc lại bản ghi đã commit bằng một câu SELECT riêng ở mức cô lập READ COMMITTED.
+Migration `0004_booking_idempotency` thêm bảng riêng. API ghi key, booking, ghế và bản chụp trong cùng một transaction. PostgreSQL điều phối yêu cầu cùng key qua khóa chính ghép. Yêu cầu thua đọc lại bản ghi đã commit bằng một câu SELECT riêng ở mức cô lập READ COMMITTED.
 
 Bản ghi được giữ lâu dài. Theo dõi kích thước bảng và index trước khi mở rộng sử dụng. Khi triển khai, chạy migration trước, cập nhật toàn bộ worker rồi mới để client dựa vào cơ chế gửi lại. Nếu cần hạ phiên bản, giữ bảng và điều hướng hoặc chặn request có key trước khi quay về backend cũ.
 

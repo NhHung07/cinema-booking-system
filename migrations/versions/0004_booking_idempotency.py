@@ -3,8 +3,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0002_booking_idempotency"
-down_revision = "0001_initial"
+revision = "0004_booking_idempotency"
+down_revision = "0003_add_movie_poster_url"
 branch_labels = None
 depends_on = None
 

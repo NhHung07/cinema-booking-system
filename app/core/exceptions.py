@@ -52,3 +52,11 @@ class InvalidIdempotencyKeyError(ApplicationError):
 
 class IdempotencyKeyConflictError(ApplicationError):
     pass
+
+
+class AdminAccessRequiredError(ApplicationError):
+    pass
+
+
+class AdminBookingForbiddenError(ApplicationError):
+    pass

@@ -49,15 +49,22 @@ def test_template_restore_preserves_every_table(database):
 
 def test_idempotency_migration_preserves_existing_bookings(database, tmp_path):
     _, _, url, engine, _ = database
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE users SET role='admin' WHERE id=1"))
+        conn.execute(text("UPDATE movies SET poster_url='/static/poster.png' WHERE id=1"))
     before = database_fingerprint(engine)
     env = dict(os.environ, DATABASE_URL=url.replace("postgresql://", "postgresql+psycopg://", 1))
-    subprocess.run([sys.executable, "-m", "alembic", "downgrade", "0001_initial"],
+    subprocess.run([sys.executable, "-m", "alembic", "downgrade", "0003_add_movie_poster_url"],
                    env=env, capture_output=True, check=True)
     with engine.connect() as conn:
         assert conn.scalar(text("SELECT to_regclass('booking_idempotency')")) is None
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0003_add_movie_poster_url"
+        assert conn.scalar(text("SELECT role FROM users WHERE id=1")) == "admin"
+        assert conn.scalar(text("SELECT poster_url FROM movies WHERE id=1")) == "/static/poster.png"
     migrate(url, tmp_path / "upgrade.log")
     assert database_fingerprint(engine) == before
     with engine.connect() as conn:
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0004_booking_idempotency"
         assert conn.scalar(text("SELECT count(*) FROM booking_idempotency")) == 0
 
 

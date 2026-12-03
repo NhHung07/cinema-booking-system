@@ -1,5 +1,6 @@
 import hashlib
 import json
+from datetime import UTC, datetime
 
 from app.application.schemas.booking import BookingResponse
 from app.core.exceptions import (
@@ -18,7 +19,7 @@ from app.domain.repositories.unit_of_work import UnitOfWork
 class BookingService:
     def __init__(self, unit_of_work: UnitOfWork) -> None:
         self._unit_of_work = unit_of_work
-
+    # Quy trinh dat ve, giu ghe
     def create_booking(self, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
         self._validate_seat_ids(seat_ids)
         with self._unit_of_work as uow:
@@ -56,6 +57,12 @@ class BookingService:
         if showtime is None:
             raise ShowtimeNotFoundError("Showtime was not found")
 
+        showtime_start = showtime.start_time
+        if showtime_start.tzinfo is None:
+            showtime_start = showtime_start.replace(tzinfo=UTC)
+        if showtime_start <= datetime.now(UTC):
+            raise InvalidBookingError("Cannot book tickets for an ended or ongoing showtime")
+
         seats = uow.seats.get_by_ids(seat_ids)
         if {seat.id for seat in seats} != set(seat_ids):
             raise SeatNotFoundError("One or more seats were not found")
@@ -73,13 +80,13 @@ class BookingService:
     def get_user_bookings(self, user_id: int) -> list[Booking]:
         with self._unit_of_work as uow:
             return uow.bookings.list_by_user_id(user_id)
-
+    # Lay thong tin ve
     def get_booking(self, user_id: int, booking_id: int) -> Booking:
         with self._unit_of_work as uow:
             booking = uow.bookings.get_by_id(booking_id)
-            self._ensure_owner(booking, user_id)
+            self._ensure_owner(booking, user_id) # Kiem tra quyen truy cap
             return booking
-
+    # Huy dat ve
     def cancel_booking(self, user_id: int, booking_id: int) -> Booking:
         with self._unit_of_work as uow:
             booking = uow.bookings.get_by_id(booking_id)
