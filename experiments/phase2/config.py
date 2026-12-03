@@ -3,11 +3,14 @@ import random
 
 SEED = 20261025
 VARIANTS = {"A": (1, False), "B": (1, True), "C": (2, False), "D": (2, True)}
-BOOKING_VARIANTS = {"D0": (False, 0), "D1": (True, 0), "D2": (True, 4), "D-limit": (False, 4)}
+KEYED_BOOKING_VARIANT = "D-keyed"
+BOOKING_VARIANTS = {"D0": (False, 0), "D1": (True, 0), "D2": (True, 4), "D-limit": (False, 4),
+                    KEYED_BOOKING_VARIANT: (False, 0)}
 BOOKING_USER_PERIOD_SECONDS = 0.1
 BOOKING_CLIENT_TIMEOUT_SECONDS = 5.0
 SCENARIOS = ("R1", "R2", "R3", "R4")
-PROFILES = ("smoke", "full", "booking-diagnostic", "booking-smoke", "booking-followup")
+IDEMPOTENCY_PROFILES = ("idempotency-smoke", "idempotency-cost")
+PROFILES = ("smoke", "full", "booking-diagnostic", "booking-smoke", "booking-followup", *IDEMPOTENCY_PROFILES)
 
 
 @dataclass(frozen=True)
@@ -33,9 +36,15 @@ def build_matrix(profile: str, *, include_split_auth: bool = True) -> list[RunSp
     names = (("D0",) if diagnostic else
              ("D0", "D1", "D2") if include_split_auth else ("D0", "D-limit")) if booking else tuple(VARIANTS)
     loads = [10] if smoke else [50, 100] if diagnostic else [10, 50, 100]
+    scenarios = SCENARIOS[1:] if booking else SCENARIOS
+    if profile in IDEMPOTENCY_PROFILES:
+        smoke = profile == "idempotency-smoke"
+        names = ("D0", KEYED_BOOKING_VARIANT)
+        loads = [10] if smoke else [50, 100]
+        scenarios = ("R2",)
     rng = random.Random(SEED)
     runs = []
-    for scenario in (SCENARIOS[1:] if booking else SCENARIOS):
+    for scenario in scenarios:
         for users in loads:
             for repeat in range(1, (1 if smoke or diagnostic else 3) + 1):
                 variants = list(names)

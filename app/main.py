@@ -21,8 +21,10 @@ from app.core.exceptions import (
     AdminBookingForbiddenError,
     ApplicationError,
     BookingNotFoundError,
+    IdempotencyKeyConflictError,
     InvalidBookingError,
     InvalidCredentialsError,
+    InvalidIdempotencyKeyError,
     InvalidTokenError,
     MovieNotFoundError,
     SeatAlreadyBookedError,
@@ -43,6 +45,10 @@ def _error_response(status_code: int, detail: str, headers: dict[str, str] | Non
 def _register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApplicationError)
     async def handle_application_error(_: Request, exc: ApplicationError) -> JSONResponse:
+        if isinstance(exc, InvalidIdempotencyKeyError):
+            return JSONResponse({"detail": str(exc), "code": "invalid_idempotency_key"}, status_code=400)
+        if isinstance(exc, IdempotencyKeyConflictError):
+            return JSONResponse({"detail": str(exc), "code": "idempotency_key_conflict"}, status_code=409)
         if isinstance(exc, (UserAlreadyExistsError, SeatAlreadyBookedError)):
             return _error_response(409, str(exc))
         if isinstance(exc, (MovieNotFoundError, ShowtimeNotFoundError, SeatNotFoundError, BookingNotFoundError)):
@@ -109,6 +115,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Idempotency-Replayed"],
     )
     from pathlib import Path
     from fastapi.staticfiles import StaticFiles

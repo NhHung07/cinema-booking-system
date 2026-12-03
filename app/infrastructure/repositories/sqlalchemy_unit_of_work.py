@@ -3,6 +3,7 @@ from types import TracebackType
 from sqlalchemy.orm import Session
 
 from app.domain.repositories.unit_of_work import UnitOfWork
+from app.infrastructure.repositories.sqlalchemy_booking_idempotency_repository import SQLAlchemyBookingIdempotencyRepository
 from app.infrastructure.repositories.sqlalchemy_booking_repository import SQLAlchemyBookingRepository
 from app.infrastructure.repositories.sqlalchemy_movie_repository import SQLAlchemyMovieRepository
 from app.infrastructure.repositories.sqlalchemy_seat_repository import SQLAlchemySeatRepository
@@ -18,6 +19,7 @@ class SQLAlchemyUnitOfWork(UnitOfWork):
         self.showtimes = SQLAlchemyShowtimeRepository(session)
         self.seats = SQLAlchemySeatRepository(session)
         self.bookings = SQLAlchemyBookingRepository(session)
+        self.booking_idempotency = SQLAlchemyBookingIdempotencyRepository(session)
 
     def __enter__(self) -> "SQLAlchemyUnitOfWork":
         return self

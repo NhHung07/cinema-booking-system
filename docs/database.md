@@ -66,6 +66,11 @@ erDiagram
 | `seats` | `id` | — | `UNIQUE(room_name, row, number)` ngăn hai physical seat có cùng label trong một room. |
 | `bookings` | `id` | `user_id → users.id`, `showtime_id → showtimes.id` | Lưu confirmed hoặc cancelled booking. |
 | `booking_seats` | `id` | `booking_id → bookings.id`, `showtime_id → showtimes.id`, `seat_id → seats.id` | `UNIQUE(showtime_id, seat_id)` ngăn một seat được allocate hai lần trong cùng screening. |
+| `booking_idempotency` | `(user_id, key)` | `user_id → users.id`, `booking_id → bookings.id` | Giữ dấu vân tay yêu cầu và bản chụp phản hồi tạo đơn thành công. |
+
+Migration `0004_booking_idempotency` thêm bảng riêng. API ghi key, booking, ghế và bản chụp trong cùng một transaction. PostgreSQL điều phối yêu cầu cùng key qua khóa chính ghép. Yêu cầu thua đọc lại bản ghi đã commit bằng một câu SELECT riêng ở mức cô lập READ COMMITTED.
+
+Bản ghi được giữ lâu dài. Theo dõi kích thước bảng và index trước khi mở rộng sử dụng. Khi triển khai, chạy migration trước, cập nhật toàn bộ worker rồi mới để client dựa vào cơ chế gửi lại. Nếu cần hạ phiên bản, giữ bảng và điều hướng hoặc chặn request có key trước khi quay về backend cũ.
 
 ## Vì sao booking unique constraint quan trọng
 

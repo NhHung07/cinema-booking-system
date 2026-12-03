@@ -59,4 +59,5 @@ def catalog(session_factory: Callable[[], Session]) -> dict[str, int]:
         ]
         session.add_all([showtime, *seats])
         session.commit()
-        return {"movie_id": movie.id, "showtime_id": showtime.id, "seat_1": seats[0].id, "seat_2": seats[1].id}
+        return {"movie_id": movie.id, "showtime_id": showtime.id, "seat_1": seats[0].id,
+                "seat_2": seats[1].id, "seat_other_room": seats[2].id}

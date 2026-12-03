@@ -74,6 +74,69 @@ def test_cors_allows_the_vite_development_origin(client: TestClient) -> None:
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
 
 
+def test_booking_key_replays_snapshot_and_rejects_different_payload(client, catalog):
+    headers = _register_and_login(client, "keyed@example.com") | {"Idempotency-Key": "first-booking"}
+    payload = {"showtime_id": catalog["showtime_id"], "seat_ids": [catalog["seat_2"], catalog["seat_1"]]}
+    first = client.post("/bookings", json=payload, headers=headers)
+    assert first.status_code == 201
+    replay = client.post("/bookings", json=dict(payload, seat_ids=payload["seat_ids"][::-1]), headers=headers)
+    assert replay.status_code == 201 and replay.json() == first.json()
+    assert replay.headers["Idempotency-Replayed"] == "true"
+    conflict = client.post("/bookings", json=dict(payload, seat_ids=[catalog["seat_1"]]), headers=headers)
+    assert conflict.status_code == 409 and conflict.json()["code"] == "idempotency_key_conflict"
+    booking_id = first.json()["id"]
+    assert client.delete(f"/bookings/{booking_id}", headers=headers).status_code == 200
+    replay = client.post("/bookings", json=payload, headers=headers)
+    assert replay.json() == first.json()
+    assert client.get(f"/bookings/{booking_id}", headers=headers).json()["status"] == "CANCELLED"
+
+
+def test_expired_showtime_rejects_new_booking_but_replays_old_key(client, catalog, session_factory):
+    from datetime import UTC, datetime, timedelta
+    from app.infrastructure.database.models import ShowtimeModel
+
+    auth = _register_and_login(client, "key-expired@example.com")
+    headers = auth | {"Idempotency-Key": "before-start"}
+    payload = {"showtime_id": catalog["showtime_id"], "seat_ids": [catalog["seat_1"]]}
+    created = client.post("/bookings", json=payload, headers=headers)
+    assert created.status_code == 201
+    with session_factory() as session:
+        showtime = session.get(ShowtimeModel, catalog["showtime_id"])
+        showtime.start_time = datetime.now(UTC) - timedelta(hours=1)
+        session.commit()
+    replay = client.post("/bookings", json=payload, headers=headers)
+    assert replay.status_code == 201 and replay.json() == created.json()
+    assert replay.headers["Idempotency-Replayed"] == "true"
+    new_payload = dict(payload, seat_ids=[catalog["seat_2"]])
+    for incoming in [auth, auth | {"Idempotency-Key": "after-start"}]:
+        assert client.post("/bookings", json=new_payload, headers=incoming).status_code == 422
+
+
+def test_booking_key_validation_and_failed_booking_releases_key(client, catalog):
+    auth = _register_and_login(client, "rollback@example.com")
+    payload = {"showtime_id": catalog["showtime_id"], "seat_ids": [catalog["seat_1"]]}
+    for keys in [[""], ["a,b"], ["a" * 129], ["a", "b"]]:
+        headers = list(auth.items()) + [("Idempotency-Key", key) for key in keys]
+        response = client.post("/bookings", json=payload, headers=headers)
+        assert response.status_code == 400 and response.json()["code"] == "invalid_idempotency_key"
+    headers = auth | {"Idempotency-Key": "reusable"}
+    assert client.post("/bookings", json=dict(payload, seat_ids=[catalog["seat_other_room"]]), headers=headers).status_code == 422
+    assert client.post("/bookings", json=payload, headers=headers).status_code == 201
+
+
+def test_booking_key_is_scoped_to_authenticated_user(client, catalog):
+    first = _register_and_login(client, "first-key@example.com") | {"Idempotency-Key": "same-key"}
+    second = _register_and_login(client, "second-key@example.com") | {"Idempotency-Key": "same-key"}
+    payload = {"showtime_id": catalog["showtime_id"], "seat_ids": [catalog["seat_1"]]}
+    created = client.post("/bookings", json=payload, headers=first)
+    assert created.status_code == 201
+    assert client.post("/bookings", json=payload, headers={"Idempotency-Key": "same-key"}).status_code == 401
+    conflict = client.post("/bookings", json=payload, headers=second)
+    assert conflict.status_code == 409 and "code" not in conflict.json()
+    other = client.post("/bookings", json=dict(payload, seat_ids=[catalog["seat_2"]]), headers=second)
+    assert other.status_code == 201 and other.json()["id"] != created.json()["id"]
+
+
 def test_split_booking_auth_returns_connection_before_booking(session_factory, catalog):
     settings = Settings(jwt_secret_key="test-secret-key-with-at-least-thirty-two-bytes",
                         booking_split_auth=True)
@@ -148,7 +211,8 @@ def test_admin_create_movie_permissions(client: TestClient, session_factory) -> 
 
 
 @pytest.mark.parametrize("split_auth", [False, True])
-def test_admin_cannot_book_tickets(catalog: dict[str, int], session_factory, split_auth: bool) -> None:
+@pytest.mark.parametrize("keyed", [False, True])
+def test_admin_cannot_book_tickets(catalog: dict[str, int], session_factory, split_auth: bool, keyed: bool) -> None:
     from app.core.security import hash_password
     from app.infrastructure.database.models import UserModel
 
@@ -171,6 +235,9 @@ def test_admin_cannot_book_tickets(catalog: dict[str, int], session_factory, spl
         )
         assert login_resp.status_code == 200
         admin_headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+        if keyed:
+            admin_headers["Idempotency-Key"] = "admin-booking"
 
         # Admin attempts to book a seat -> 403 Forbidden
         booking_resp = client.post(

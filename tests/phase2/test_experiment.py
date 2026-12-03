@@ -5,6 +5,35 @@ import pytest
 from experiments.phase2.config import build_matrix, variant_environment
 from experiments.phase2.safety import validate_admin_url, validate_database_name
 from experiments.phase2.results import RequestLedger, experiment_summary, booking_overloaded, classify_wave, summarize_waves
+from experiments.phase2.results import summarize_booking_commits
+
+
+def test_booking_commit_rate_counts_only_commits_in_measurement_window(tmp_path):
+    (tmp_path / "100.log").write_text("999999999\n1000000000\n2000000000\n")
+    (tmp_path / "101.log").write_text("1999999999\n")
+    result = summarize_booking_commits(tmp_path, 1.0, 2.0, expected=4)
+    assert result == {"commits_traced": 4, "commits_measured": 2,
+                      "committed_booking_rps": 2.0, "commit_trace_valid": True}
+    assert not summarize_booking_commits(tmp_path, 1.0, 2.0, expected=5)["commit_trace_valid"]
+
+
+def test_idempotency_cost_profile_pairs_workloads_and_preserves_old_matrices():
+    profile = "idempotency-cost"
+    runs = build_matrix(profile)
+    assert len(runs) == len(set(runs)) == 12
+    assert {r.scenario for r in runs} == {"R2"}
+    assert {r.users for r in runs} == {50, 100}
+    for index in range(0, len(runs), 2):
+        baseline, keyed = runs[index:index + 2]
+        assert {baseline.variant, keyed.variant} == {"D0", "D-keyed"}
+        assert (baseline.users, baseline.repeat) == (keyed.users, keyed.repeat)
+        assert variant_environment(baseline.variant, "same") == variant_environment(keyed.variant, "same")
+    matrix = [r.to_dict() for r in runs]
+    metadata = {"canonical": True, "profile": profile, "matrix": matrix}
+    rows = [dict(row, valid=True) for row in matrix]
+    assert experiment_summary(metadata, rows)["idempotency_cost_complete"]
+    assert not experiment_summary(metadata, rows[:-1])["idempotency_cost_complete"]
+    assert len(build_matrix("idempotency-smoke")) == 2
 
 
 def test_followup_matrix_holds_runtime_constant_and_has_two_supported_comparisons():

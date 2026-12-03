@@ -1,7 +1,8 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 import os
-from time import perf_counter
+from pathlib import Path
+from time import perf_counter, perf_counter_ns
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, REGISTRY, generate_latest, multiprocess
 from sqlalchemy import event
@@ -22,8 +23,24 @@ BOOKING_TIMING = Histogram("cinema_booking_stage_seconds", "Booking timing by st
                            buckets=(.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 3, 5, 10))
 booking_scope = ContextVar("booking_scope", default=False)
 BOOKING_ADMISSION = Counter("cinema_booking_admission_total", "Booking admission decisions", ["outcome", "pid"])
+BOOKING_IDEMPOTENCY = Counter("cinema_booking_idempotency_total", "Keyed booking outcomes", ["outcome"])
 BOOKING_IN_FLIGHT = Gauge("cinema_booking_in_flight", "Admitted booking requests in progress",
                          multiprocess_mode="livemax")
+
+
+def record_booking_commit() -> None:
+    """Record successful commits before the HTTP response in controlled benchmarks."""
+    trace = os.environ.get("BOOKING_COMMIT_TRACE_DIR")
+    if not trace:
+        return
+    stamp = perf_counter_ns()
+    try:
+        with (Path(trace) / f"{os.getpid()}.log").open("ab", buffering=0) as stream:
+            stream.write(f"{stamp}\n".encode("ascii"))
+    except OSError:
+        # The runner rejects a trace that does not match the count of committed rows.
+        # Reporting failure here would turn a successful transaction into an HTTP error.
+        pass
 
 
 def is_booking_post(scope) -> bool:

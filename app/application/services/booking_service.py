@@ -1,8 +1,12 @@
-from datetime import timezone
-from datetime import datetime
+import hashlib
+import json
+from datetime import UTC, datetime
+
+from app.application.schemas.booking import BookingResponse
 from app.core.exceptions import (
     BookingNotFoundError,
     InvalidBookingError,
+    IdempotencyKeyConflictError,
     SeatDoesNotBelongToRoomError,
     SeatNotFoundError,
     ShowtimeNotFoundError,
@@ -17,43 +21,62 @@ class BookingService:
         self._unit_of_work = unit_of_work
     # Quy trinh dat ve, giu ghe
     def create_booking(self, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
-        # Loai bo ve trung lap
-        unique_seat_ids = list(dict.fromkeys(seat_ids))
-        if not unique_seat_ids or len(unique_seat_ids) != len(seat_ids):
+        self._validate_seat_ids(seat_ids)
+        with self._unit_of_work as uow:
+            booking = self._write_booking(uow, user_id, showtime_id, seat_ids)
+            uow.commit()
+            return booking
+
+    def create_idempotent_booking(self, user_id: int, showtime_id: int,
+                                  seat_ids: list[int], key: str) -> tuple[dict, bool]:
+        self._validate_seat_ids(seat_ids)
+        canonical = json.dumps({"showtime_id": showtime_id, "seat_ids": sorted(seat_ids)},
+                               sort_keys=True, separators=(",", ":"))
+        fingerprint = "v1:" + hashlib.sha256(canonical.encode()).hexdigest()
+        with self._unit_of_work as uow:
+            saved = uow.booking_idempotency.claim_or_read(user_id, key, fingerprint)
+            if saved is not None:
+                if saved.fingerprint != fingerprint:
+                    raise IdempotencyKeyConflictError("Idempotency-Key was already used with a different booking")
+                uow.rollback()  # Replay only reads the committed response.
+                return saved.body, True
+            booking = self._write_booking(uow, user_id, showtime_id, seat_ids)
+            body = BookingResponse.model_validate(booking).model_dump(mode="json")
+            uow.booking_idempotency.complete(user_id, key, body["id"], body)
+            uow.commit()
+            return body, False
+
+    @staticmethod
+    def _validate_seat_ids(seat_ids: list[int]) -> None:
+        if not seat_ids or len(set(seat_ids)) != len(seat_ids):
             raise InvalidBookingError("At least one unique seat is required")
 
-        with self._unit_of_work as uow:
-            showtime = uow.showtimes.get_by_id(showtime_id)
-            # kiem tra suat chieu co ton tai khong
-            if showtime is None:
-                raise ShowtimeNotFoundError("Showtime was not found")
-            showtime_start = (
-                showtime.start_time
-                if showtime.start_time.tzinfo is not None
-                else showtime.start_time.replace(tzinfo=timezone.utc)
-            )
-            if showtime_start <= datetime.now(timezone.utc):
-                raise InvalidBookingError("Cannot book tickets for an ended or ongoing showtime")
+    @staticmethod
+    def _write_booking(uow: UnitOfWork, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
+        showtime = uow.showtimes.get_by_id(showtime_id)
+        if showtime is None:
+            raise ShowtimeNotFoundError("Showtime was not found")
 
-            seats = uow.seats.get_by_ids(unique_seat_ids)
-            found_ids = {seat.id for seat in seats}
-            # Doi soat ghe va phong chieu
-            if any(seat_id not in found_ids for seat_id in unique_seat_ids):
-                raise SeatNotFoundError("One or more seats were not found")
-            if any(seat.room_name != showtime.room_name for seat in seats):
-                raise SeatDoesNotBelongToRoomError("Every seat must belong to the showtime room")
+        showtime_start = showtime.start_time
+        if showtime_start.tzinfo is None:
+            showtime_start = showtime_start.replace(tzinfo=UTC)
+        if showtime_start <= datetime.now(UTC):
+            raise InvalidBookingError("Cannot book tickets for an ended or ongoing showtime")
 
-            booking = uow.bookings.add(Booking(id=None, user_id=user_id, showtime_id=showtime_id))
-            if booking.id is None:
-                raise InvalidBookingError("Booking repository did not assign an identifier")
-            # Ràng buộc UNIQUE(showtime_id, seat_id) của database là chốt chặn cuối cùng
-            # chống double-booking; repository sẽ map lỗi vi phạm ràng buộc thành
-            # SeatAlreadyBookedError.
-            uow.bookings.add_seats(booking.id, showtime_id, unique_seat_ids)
-            uow.commit()
-            booking.seat_ids = unique_seat_ids
-            return booking
-    # Lay danh sach ve cua user
+        seats = uow.seats.get_by_ids(seat_ids)
+        if {seat.id for seat in seats} != set(seat_ids):
+            raise SeatNotFoundError("One or more seats were not found")
+        if any(seat.room_name != showtime.room_name for seat in seats):
+            raise SeatDoesNotBelongToRoomError("Every seat must belong to the showtime room")
+
+        booking = uow.bookings.add(Booking(id=None, user_id=user_id, showtime_id=showtime_id))
+        if booking.id is None:
+            raise InvalidBookingError("Booking repository did not assign an identifier")
+        # PostgreSQL's unique constraint arbitrates competing claims on the same seat.
+        uow.bookings.add_seats(booking.id, showtime_id, seat_ids)
+        booking.seat_ids = list(seat_ids)
+        return booking
+
     def get_user_bookings(self, user_id: int) -> list[Booking]:
         with self._unit_of_work as uow:
             return uow.bookings.list_by_user_id(user_id)

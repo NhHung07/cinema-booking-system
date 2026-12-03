@@ -266,16 +266,21 @@ Mọi phản hồi lỗi từ tầng ứng dụng đều tuân thủ cấu trúc
     "showtime_id": 10,
     "status": "CONFIRMED",
     "created_at": "2026-10-05T12:30:00Z",
-    "seats": [
-      { "id": 101, "row": "A", "number": 1 },
-      { "id": 103, "row": "A", "number": 3 }
-    ]
+    "seat_ids": [101, 103]
   }
   ```
 - **Lỗi thường gặp:**
   - `403 Forbidden`: **Tài khoản Quản trị viên (admin) không được phép đặt vé.**
   - `409 Conflict`: Ghế đã có người khác đặt trong cùng thời điểm (xử lý race condition).
   - `422 Unprocessable Entity`: Danh sách `seat_ids` rỗng hoặc chứa ghế không thuộc phòng chiếu của suất này.
+
+Để gửi lại an toàn khi mất phản hồi, tạo một key cho mỗi thao tác mới, ví dụ một UUID, và gửi header `Idempotency-Key: 82852cb0-6de4-45db-9118-eadc8c5bbae4`. Giữ key và nội dung đặt ghế khi gửi lại, kể cả khi lần gọi đầu đã hết thời gian chờ ở client. Cùng tài khoản, key và danh sách ghế sẽ nhận lại `201`, cùng phản hồi ban đầu và header `Idempotency-Replayed: true`. Thứ tự ID ghế có thể khác.
+
+- Key phân biệt hoa thường và nhận từ 1 đến 128 ký tự ASCII thuộc `A-Z a-z 0-9 . _ : -`. Key sai hoặc header xuất hiện nhiều lần trả `400` với mã `invalid_idempotency_key`.
+- Key của một đơn đã tạo, khi dùng với suất chiếu hoặc tập ghế khác, trả `409` với mã `idempotency_key_conflict`. Xung đột ghế giữ phản hồi `409` hiện tại.
+- Chỉ giữ key của đơn tạo thành công. Nếu đặt vé thất bại và giao dịch rollback, cùng key có thể gửi lại.
+- Gửi lại sau khi hủy đơn vẫn trả phản hồi tạo đơn ban đầu. Dùng `GET /bookings/{id}` để xem trạng thái hiện tại.
+- Header tùy chọn. Client chưa gửi key tiếp tục dùng hợp đồng hiện tại.
 
 #### `GET /bookings/me`
 - **Mô tả:** Lấy danh sách lịch sử tất cả các vé đã đặt của người dùng đang đăng nhập.

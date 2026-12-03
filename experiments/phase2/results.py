@@ -1,8 +1,18 @@
 from collections import Counter, defaultdict
 import math
+from pathlib import Path
 from statistics import median
 
 from experiments.phase2.config import build_matrix
+
+
+def summarize_booking_commits(directory: Path, start: float, end: float, expected: int) -> dict:
+    stamps = []
+    for file in directory.glob("*.log"):
+        stamps.extend(int(line) for line in file.read_text().splitlines())
+    measured = sum(start <= stamp / 1_000_000_000 < end for stamp in stamps)
+    return {"commits_traced": len(stamps), "commits_measured": measured,
+            "committed_booking_rps": measured / (end - start), "commit_trace_valid": len(stamps) == expected}
 
 
 def booking_overloaded(kind: str, status: int, payload) -> bool:
@@ -95,7 +105,7 @@ def aggregate_runs(rows: list[dict], expected: int, expected_matrix: list[dict] 
     summaries = []
     for (variant, scenario, users), runs in sorted(groups.items()):
         summary = {"variant": variant, "scenario": scenario, "users": users, "repeats": len(runs)}
-        for metric in ["completed_rps", "successful_booking_rps", "unexpected_failure_ratio",
+        for metric in ["completed_rps", "successful_booking_rps", "committed_booking_rps", "unexpected_failure_ratio",
                        "booking_rejection_ratio", "failure_including_rejections_ratio",
                        "successful_booking_ratio", "no_http_response", "client_timeouts", "http_500", "other_503",
                        "winning_waves_per_second", "no_winner_wave_ratio", "unexpected_waves"]:
@@ -129,4 +139,6 @@ def experiment_summary(metadata: dict, rows: list[dict]) -> dict:
                    primary_complete=complete and canonical and profile == "full" and len(matrix) == 144,
                    booking_followup_complete=complete and canonical and bool(followup_expected)
                    and matrix == followup_expected)
+    summary["idempotency_cost_complete"] = (complete and canonical and profile == "idempotency-cost"
+                                            and matrix == [r.to_dict() for r in build_matrix(profile)])
     return summary
