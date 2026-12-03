@@ -7,6 +7,7 @@ from app.infrastructure.repositories.sqlalchemy_booking_idempotency_repository i
 from app.infrastructure.repositories.sqlalchemy_booking_repository import SQLAlchemyBookingRepository
 from app.infrastructure.repositories.sqlalchemy_movie_repository import SQLAlchemyMovieRepository
 from app.infrastructure.repositories.sqlalchemy_seat_repository import SQLAlchemySeatRepository
+from app.infrastructure.repositories.sqlalchemy_seat_hold_repository import SQLAlchemySeatHoldRepository
 from app.infrastructure.repositories.sqlalchemy_showtime_repository import SQLAlchemyShowtimeRepository
 from app.infrastructure.repositories.sqlalchemy_user_repository import SQLAlchemyUserRepository
 
@@ -18,6 +19,7 @@ class SQLAlchemyUnitOfWork(UnitOfWork):
         self.movies = SQLAlchemyMovieRepository(session)
         self.showtimes = SQLAlchemyShowtimeRepository(session)
         self.seats = SQLAlchemySeatRepository(session)
+        self.seat_holds = SQLAlchemySeatHoldRepository(session)
         self.bookings = SQLAlchemyBookingRepository(session)
         self.booking_idempotency = SQLAlchemyBookingIdempotencyRepository(session)
 

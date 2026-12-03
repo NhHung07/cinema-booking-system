@@ -70,6 +70,10 @@ erDiagram
 
 Migration `0004_booking_idempotency` thêm bảng riêng. API ghi key, booking, ghế và bản chụp trong cùng một transaction. PostgreSQL điều phối yêu cầu cùng key qua khóa chính ghép. Yêu cầu thua đọc lại bản ghi đã commit bằng một câu SELECT riêng ở mức cô lập READ COMMITTED.
 
+Migration `0005_seat_holds` thêm `seat_holds` và `seat_hold_items`. Booking đã xác nhận có quan hệ duy nhất với lượt giữ đã dùng. Các thao tác giữ, nhả, xác nhận, đặt trực tiếp và thay đổi suất dùng khóa hàng PostgreSQL trên cùng suất chiếu. Hạn được so với thời gian database sau khi lấy khóa. Lượt hết hạn tự ngừng chiếm ghế qua điều kiện truy vấn; bản ghi vẫn có thể đọc để xác định trạng thái. Sơ đồ ghế lấy ghế giữ và ghế đã bán trong một truy vấn để tránh hiển thị ghế trống sai lúc một lượt giữ chuyển thành booking.
+
+Khi triển khai, chạy migration trước và cập nhật đồng nhất mọi backend worker trước khi phục vụ giao diện giữ ghế. Worker cũ chưa kiểm tra lượt giữ khi đặt trực tiếp. Cách khóa theo suất cho phép các suất khác chạy song song, nhưng các lượt ghi trong cùng suất phải chờ nhau.
+
 Bản ghi được giữ lâu dài. Theo dõi kích thước bảng và index trước khi mở rộng sử dụng. Khi triển khai, chạy migration trước, cập nhật toàn bộ worker rồi mới để client dựa vào cơ chế gửi lại. Nếu cần hạ phiên bản, giữ bảng và điều hướng hoặc chặn request có key trước khi quay về backend cũ.
 
 ## Vì sao booking unique constraint quan trọng

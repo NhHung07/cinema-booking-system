@@ -287,6 +287,21 @@ Mọi phản hồi lỗi từ tầng ứng dụng đều tuân thủ cấu trúc
 - **Yêu cầu xác thực:** **Bắt buộc** (`Bearer <token>`).
 - **Phản hồi thành công (`200 OK`):** Danh sách các đối tượng booking.
 
+#### Giữ ghế tạm thời theo suất chiếu
+
+Sau khi khách chọn ghế, gửi `POST /seat-holds` với `showtime_id` và `seat_ids`. Giữ ghế thành công trả `201` với `hold_id`, `expires_at`, `status` và `booking_id` nếu đã xác nhận. Gửi lại đúng tập ghế của lượt đang hoạt động trả `200` với cùng ID và hạn ban đầu. Một lượt mặc định giữ tối đa 6 ghế trong 300 giây, giới hạn thêm bởi giờ bắt đầu suất chiếu.
+
+| API | Hành vi |
+|---|---|
+| `GET /seat-holds/active?showtime_id=10` | Trả lượt đang giữ của tài khoản hoặc `null`. Dùng khi chưa nhận được `hold_id` sau lần giữ đầu tiên. |
+| `GET /seat-holds/{hold_id}` | Trả `ACTIVE`, `EXPIRED`, `RELEASED` hoặc `CONFIRMED`. Lượt đã xác nhận có `booking_id`. |
+| `POST /seat-holds/{hold_id}/confirm` | Tạo booking và trả `201`. Gửi lại sau khi đơn đã tạo trả `200` với cùng mã đơn, kể cả khi hết hạn ban đầu. |
+| `DELETE /seat-holds/{hold_id}` | Nhả lượt chưa xác nhận và trả `204`. Đơn đã xác nhận được hủy qua API booking. |
+
+Các endpoint yêu cầu tài khoản khách. Lượt giữ của tài khoản khác trả `404`. Các lỗi `409` có mã riêng, gồm `seats_unavailable`, `active_hold_exists`, `hold_expired`, `hold_released` và `hold_already_confirmed`.
+
+Sau khi mất phản hồi xác nhận, dùng `GET` theo `hold_id` để đọc lại mã đơn. Xác nhận theo `hold_id` đã hỗ trợ gửi lại. `Idempotency-Key` vẫn là header tùy chọn của API đặt trực tiếp. Sơ đồ ghế trả thêm `status` là `AVAILABLE`, `HELD` hoặc `BOOKED`. Ghế giữ hợp lệ có `available=false`; mọi đề nghị giữ hoặc đặt vé vẫn được kiểm tra lại khi ghi.
+
 #### `GET /bookings/{id}`
 - **Mô tả:** Xem chi tiết một đơn đặt vé cụ thể.
 - **Yêu cầu xác thực:** **Bắt buộc** (`Bearer <token>`).

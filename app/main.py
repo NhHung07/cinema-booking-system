@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.booking_admission import BookingAdmissionMiddleware
+from app.api.routes.seat_holds import router as seat_holds_router
 from app.api.routes import (
     analytics_router,
     auth_router,
@@ -29,6 +30,8 @@ from app.core.exceptions import (
     MovieNotFoundError,
     SeatAlreadyBookedError,
     SeatDoesNotBelongToRoomError,
+    SeatHoldConflictError,
+    SeatHoldNotFoundError,
     SeatNotFoundError,
     ShowtimeNotFoundError,
     UnauthorizedBookingAccessError,
@@ -45,6 +48,10 @@ def _error_response(status_code: int, detail: str, headers: dict[str, str] | Non
 def _register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApplicationError)
     async def handle_application_error(_: Request, exc: ApplicationError) -> JSONResponse:
+        if isinstance(exc, SeatHoldConflictError):
+            return JSONResponse({"detail": str(exc), "code": exc.code}, status_code=409)
+        if isinstance(exc, SeatHoldNotFoundError):
+            return _error_response(404, str(exc))
         if isinstance(exc, InvalidIdempotencyKeyError):
             return JSONResponse({"detail": str(exc), "code": "invalid_idempotency_key"}, status_code=400)
         if isinstance(exc, IdempotencyKeyConflictError):
@@ -131,6 +138,7 @@ def create_app(
     app.include_router(movies_router)
     app.include_router(showtimes_router)
     app.include_router(bookings_router)
+    app.include_router(seat_holds_router)
 
     @app.get("/health", tags=["System"], summary="Health check")
     def health_check() -> dict[str, str]:

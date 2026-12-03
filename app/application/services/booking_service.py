@@ -8,11 +8,13 @@ from app.core.exceptions import (
     InvalidBookingError,
     IdempotencyKeyConflictError,
     SeatDoesNotBelongToRoomError,
+    SeatHoldConflictError,
     SeatNotFoundError,
     ShowtimeNotFoundError,
     UnauthorizedBookingAccessError,
 )
 from app.domain.entities.booking import Booking, BookingStatus
+from app.domain.entities.showtime import Showtime
 from app.domain.repositories.unit_of_work import UnitOfWork
 
 
@@ -53,14 +55,28 @@ class BookingService:
 
     @staticmethod
     def _write_booking(uow: UnitOfWork, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
-        showtime = uow.showtimes.get_by_id(showtime_id)
+        showtime = BookingService.lock_showtime(uow, showtime_id)
+        now = uow.seat_holds.now()
+        BookingService.validate_selection(uow, showtime, seat_ids, now)
+        if uow.seat_holds.active_seat_ids(showtime_id, now, seat_ids):
+            raise SeatHoldConflictError("seats_unavailable", "Một hoặc nhiều ghế đang được giữ")
+        return BookingService.persist_booking(uow, user_id, showtime_id, seat_ids)
+
+    @staticmethod
+    def lock_showtime(uow: UnitOfWork, showtime_id: int) -> Showtime:
+        showtime = uow.showtimes.lock_by_id(showtime_id)
         if showtime is None:
             raise ShowtimeNotFoundError("Showtime was not found")
+        return showtime
 
-        showtime_start = showtime.start_time
-        if showtime_start.tzinfo is None:
-            showtime_start = showtime_start.replace(tzinfo=UTC)
-        if showtime_start <= datetime.now(UTC):
+    @staticmethod
+    def showtime_start(showtime: Showtime) -> datetime:
+        start = showtime.start_time
+        return start if start.tzinfo is not None else start.replace(tzinfo=UTC)
+
+    @staticmethod
+    def validate_selection(uow: UnitOfWork, showtime: Showtime, seat_ids: list[int], now: datetime) -> None:
+        if BookingService.showtime_start(showtime) <= now:
             raise InvalidBookingError("Cannot book tickets for an ended or ongoing showtime")
 
         seats = uow.seats.get_by_ids(seat_ids)
@@ -69,6 +85,8 @@ class BookingService:
         if any(seat.room_name != showtime.room_name for seat in seats):
             raise SeatDoesNotBelongToRoomError("Every seat must belong to the showtime room")
 
+    @staticmethod
+    def persist_booking(uow: UnitOfWork, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
         booking = uow.bookings.add(Booking(id=None, user_id=user_id, showtime_id=showtime_id))
         if booking.id is None:
             raise InvalidBookingError("Booking repository did not assign an identifier")
@@ -92,6 +110,10 @@ class BookingService:
             booking = uow.bookings.get_by_id(booking_id)
             self._ensure_owner(booking, user_id)
             assert booking is not None  # thu hẹp (narrow) kiểu optional sau _ensure_owner
+            self.lock_showtime(uow, booking.showtime_id)
+            booking = uow.bookings.get_by_id(booking_id)
+            self._ensure_owner(booking, user_id)
+            assert booking is not None
             if booking.status == BookingStatus.CANCELLED:
                 return booking
             uow.bookings.cancel_and_release_seats(booking)

@@ -2,6 +2,16 @@ class ApplicationError(Exception):
     """Error cơ sở được dùng chung bởi domain và các application use case."""
 
 
+class SeatHoldNotFoundError(ApplicationError):
+    pass
+
+
+class SeatHoldConflictError(ApplicationError):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.code = code
+
+
 class UserAlreadyExistsError(ApplicationError):
     pass
 

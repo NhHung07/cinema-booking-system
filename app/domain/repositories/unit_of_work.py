@@ -4,6 +4,7 @@ from app.domain.repositories.booking_idempotency_repository import BookingIdempo
 from app.domain.repositories.booking_repository import BookingRepository
 from app.domain.repositories.movie_repository import MovieRepository
 from app.domain.repositories.seat_repository import SeatRepository
+from app.domain.repositories.seat_hold_repository import SeatHoldRepository
 from app.domain.repositories.showtime_repository import ShowtimeRepository
 from app.domain.repositories.user_repository import UserRepository
 
@@ -18,6 +19,7 @@ class UnitOfWork(ABC):
     movies: MovieRepository
     showtimes: ShowtimeRepository
     seats: SeatRepository
+    seat_holds: SeatHoldRepository
     bookings: BookingRepository
     booking_idempotency: BookingIdempotencyRepository
 

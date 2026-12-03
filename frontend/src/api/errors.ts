@@ -2,6 +2,7 @@ import axios from "axios";
 
 interface FastApiErrorBody {
   detail?: unknown;
+  code?: string;
 }
 
 export function getApiErrorMessage(error: unknown, fallback = "Đã có lỗi xảy ra."): string {
@@ -31,4 +32,8 @@ export function getApiErrorMessage(error: unknown, fallback = "Đã có lỗi x�
 
 export function getApiStatus(error: unknown): number | undefined {
   return axios.isAxiosError(error) ? error.response?.status : undefined;
+}
+
+export function getApiCode(error: unknown): string | undefined {
+  return axios.isAxiosError<FastApiErrorBody>(error) ? error.response?.data?.code : undefined;
 }

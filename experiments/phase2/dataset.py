@@ -89,7 +89,8 @@ def database_fingerprint(engine) -> dict:
     # Aggregate every row, including payloads, to detect an incorrect template restore.
     result = {}
     with engine.connect() as conn:
-        for table in ["users", "movies", "seats", "showtimes", "bookings", "booking_seats", "booking_idempotency"]:
+        for table in ["users", "movies", "seats", "showtimes", "bookings", "booking_seats",
+                      "booking_idempotency", "seat_holds", "seat_hold_items"]:
             result[table] = list(conn.execute(text(
                 f"SELECT count(*), coalesce(sum(('x' || substr(md5(row_to_json(t)::text), 1, 15))::bit(60)::bigint),0)::text FROM {table} t"
             )).one())

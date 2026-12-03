@@ -1514,6 +1514,11 @@ button, input, select, textarea {
   border: 1px solid #374151;
 }
 
+.legend-seat--held {
+  background: #4c1d95;
+  border: 1px solid #a78bfa;
+}
+
 .legend-text {
   display: flex;
   flex-direction: column;
@@ -1655,6 +1660,19 @@ button, input, select, textarea {
 
 .seat-btn--booked .seat-btn__cushion {
   background: rgba(255, 255, 255, 0.05);
+}
+
+.seat-btn--held {
+  background: #4c1d95;
+  border-color: #a78bfa;
+  color: #ede9fe;
+  cursor: not-allowed;
+}
+
+.booking-summary-dock .dock-action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
 }
 
 /* Dock tóm tắt đặt vé nổi ở cạnh dưới (Bottom Floating Booking Summary Dock) */

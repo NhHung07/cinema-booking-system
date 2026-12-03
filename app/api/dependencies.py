@@ -10,6 +10,7 @@ from app.application.services.analytics_service import AnalyticsService
 from app.application.services.auth_service import AuthService
 from app.application.services.booking_service import BookingService
 from app.application.services.catalog_service import CatalogService
+from app.application.services.seat_hold_service import SeatHoldService
 from app.core.config import Settings
 from app.core.exceptions import AdminAccessRequiredError, AdminBookingForbiddenError, InvalidTokenError
 from app.core.security import decode_access_token
@@ -55,6 +56,13 @@ def get_booking_service(
     unit_of_work: Annotated[SQLAlchemyUnitOfWork, Depends(get_unit_of_work)],
 ) -> BookingService:
     return BookingService(unit_of_work)
+
+
+def get_seat_hold_service(
+    unit_of_work: Annotated[SQLAlchemyUnitOfWork, Depends(get_unit_of_work)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> SeatHoldService:
+    return SeatHoldService(unit_of_work, settings.seat_hold_seconds, settings.seat_hold_max_seats)
 
 
 def get_analytics_service(
