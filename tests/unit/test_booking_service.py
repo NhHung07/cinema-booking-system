@@ -14,7 +14,7 @@ class FakeShowtimes:
     def get_by_id(self, showtime_id: int) -> Showtime | None:
         return self.showtime if self.showtime and self.showtime.id == showtime_id else None
 
-    def lock_by_id(self, showtime_id: int) -> Showtime | None:
+    def lock_by_id(self, showtime_id: int, *, shared: bool = False) -> Showtime | None:
         return self.get_by_id(showtime_id)
 
 
@@ -58,6 +58,9 @@ class FakeBookings:
 
 
 class NoActiveHolds:
+    def lock_seats(self, showtime_id, seat_ids):
+        pass
+
     def now(self):
         return datetime.now(UTC)
 

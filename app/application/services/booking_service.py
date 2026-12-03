@@ -56,6 +56,7 @@ class BookingService:
     @staticmethod
     def _write_booking(uow: UnitOfWork, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
         showtime = BookingService.lock_showtime(uow, showtime_id)
+        uow.seat_holds.lock_seats(showtime_id, seat_ids)
         now = uow.seat_holds.now()
         BookingService.validate_selection(uow, showtime, seat_ids, now)
         if uow.seat_holds.active_seat_ids(showtime_id, now, seat_ids):
@@ -64,7 +65,7 @@ class BookingService:
 
     @staticmethod
     def lock_showtime(uow: UnitOfWork, showtime_id: int) -> Showtime:
-        showtime = uow.showtimes.lock_by_id(showtime_id)
+        showtime = uow.showtimes.lock_by_id(showtime_id, shared=True)
         if showtime is None:
             raise ShowtimeNotFoundError("Showtime was not found")
         return showtime
@@ -111,6 +112,7 @@ class BookingService:
             self._ensure_owner(booking, user_id)
             assert booking is not None  # thu hẹp (narrow) kiểu optional sau _ensure_owner
             self.lock_showtime(uow, booking.showtime_id)
+            uow.seat_holds.lock_seats(booking.showtime_id, booking.seat_ids)
             booking = uow.bookings.get_by_id(booking_id)
             self._ensure_owner(booking, user_id)
             assert booking is not None

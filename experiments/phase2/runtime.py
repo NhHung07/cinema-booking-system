@@ -28,10 +28,10 @@ class Processes:
     def __init__(self):
         self.children = []
 
-    def start(self, command: list[str], log: Path, env: dict | None = None):
+    def start(self, command: list[str], log: Path, env: dict | None = None, *, cwd: Path | None = None):
         with log.open("ab") as output:
             process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
-                                       env=env, start_new_session=True)
+                                       env=env, cwd=cwd, start_new_session=True)
         self.children.append(process)
         return process
 

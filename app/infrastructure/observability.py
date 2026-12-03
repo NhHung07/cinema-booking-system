@@ -22,6 +22,7 @@ BOOKING_TIMING = Histogram("cinema_booking_stage_seconds", "Booking timing by st
                            ["stage", "outcome"],
                            buckets=(.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 3, 5, 10))
 booking_scope = ContextVar("booking_scope", default=False)
+seat_hold_lock_times: ContextVar[list[float] | None] = ContextVar("seat_hold_lock_times", default=None)
 BOOKING_ADMISSION = Counter("cinema_booking_admission_total", "Booking admission decisions", ["outcome", "pid"])
 BOOKING_IDEMPOTENCY = Counter("cinema_booking_idempotency_total", "Keyed booking outcomes", ["outcome"])
 BOOKING_IN_FLIGHT = Gauge("cinema_booking_in_flight", "Admitted booking requests in progress",
@@ -97,7 +98,11 @@ def instrument_engine(engine) -> None:
 
     @event.listens_for(engine, "after_cursor_execute")
     def after(conn, cursor, statement, parameters, context, executemany):
-        SQL_TIME.observe(perf_counter() - context._cinema_started)
+        elapsed = perf_counter() - context._cinema_started
+        SQL_TIME.observe(elapsed)
+        lock_times = seat_hold_lock_times.get()
+        if lock_times is not None and context.execution_options.get("cinema_seat_hold_lock"):
+            lock_times.append(elapsed)
 
     @event.listens_for(engine, "handle_error")
     def failed(context):
@@ -136,6 +141,15 @@ class MetricsMiddleware:
 
         booking = is_booking_post(scope)
         token = booking_scope.set(booking)
+        lock_stage = None
+        if scope["method"] == "POST":
+            parts = scope.get("path", "").strip("/").split("/")
+            if parts[-1:] == ["seat-holds"]:
+                lock_stage = "seat_hold_create_lock"
+            elif parts[-3:-2] == ["seat-holds"] and parts[-1] == "confirm":
+                lock_stage = "seat_hold_confirm_lock"
+        lock_times = [] if lock_stage else None
+        lock_token = seat_hold_lock_times.set(lock_times)
         try:
             await self.app(scope, receive, capture)
         except PoolTimeoutError:
@@ -143,6 +157,9 @@ class MetricsMiddleware:
             raise
         finally:
             booking_scope.reset(token)
+            seat_hold_lock_times.reset(lock_token)
+            if lock_times:
+                BOOKING_TIMING.labels(lock_stage, "ok").observe(sum(lock_times))
             route = ("/bookings" if scope.get("cinema.booking_overloaded")
                      else getattr(scope.get("route"), "path", "unmatched"))
             if route not in {"/metrics", "/ready", "/health"}:

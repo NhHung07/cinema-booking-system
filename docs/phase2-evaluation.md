@@ -253,6 +253,28 @@ Gắn bundle từ nhánh idempotency vào [notebook đo chi phí](../experiments
 
 Xem `summary.csv` và `runs.csv` để đối chiếu p95, lỗi, SQL trên yêu cầu và kích thước bảng gồm index. Chỉ số `committed_booking_rps` đếm đơn qua dấu thời gian ngay sau khi ứng dụng nhận kết quả commit. Runner đối chiếu tổng dấu thời gian với số đơn mới trong database, và cả hai cấu hình chịu cùng chi phí ghi dấu. Chỉ số `successful_booking_rps` đếm phản hồi 201 mà client quan sát được. Số hàng và dung lượng thu sau khi dừng tải gồm cả warm-up và drain. Nếu ở 50 người dùng số đơn commit mỗi giây giảm hơn 5%, kiểm tra chi phí ghi trước khi mở rộng sử dụng. Ma trận chỉ hoàn tất khi báo `idempotency_cost_complete=true`.
 
+### So sánh khóa theo suất và khóa theo ghế
+
+Phép đo dùng cùng luồng giữ ghế rồi xác nhận. **D-showtime** dùng mã nguồn PR #4 với phép đo thời gian lấy khóa. **D-seat** dùng mã nguồn khóa theo từng ghế. Hai biến thể chạy với hai worker, Redis, phiên xác thực riêng và tổng cộng tám kết nối PostgreSQL. Một phiên Kaggle CPU chạy cả hai biến thể theo từng cặp, dùng cùng snapshot dữ liệu cho mỗi lượt.
+
+| Mã | Kịch bản |
+| --- | --- |
+| H1 | Mỗi khách chọn một ghế riêng. Tất cả ghế của một đợt thuộc cùng một suất. |
+| H2 | Tất cả khách tranh cùng một ghế. Mỗi đợt dùng một ghế còn trống mới. |
+| H3 | Mỗi khách chọn một ghế ở một suất khác nhau trong cùng đợt. |
+
+Sau khi bootstrap Kaggle, truyền đường dẫn đến mã nguồn D-showtime đã giải nén. D-showtime cần cùng dependency lock với D-seat và phải có phép đo lấy khóa cùng ghi nhận thời điểm commit.
+
+```bash
+python -m experiments.phase2.runner --profile seat-hold-compare \
+  --seat-hold-baseline-source /tmp/cinema-seat-hold-baseline \
+  --output-root /kaggle/working/seat-hold-comparison
+```
+
+Ma trận có 54 lượt ở 10, 50 và 100 khách đồng thời. Kiểm tra `seat_hold_comparison_complete=true` trong `summary.json`. Xem `comparisons.csv` để so sánh số đơn commit mỗi giây và `booking-timing.csv` để đối chiếu thời gian thực thi các câu lệnh lấy khóa. `runs.csv` giữ p95 của từng API, các phản hồi 409, lỗi 5xx và timeout. Hai bản mã nguồn được lưu cùng kết quả.
+
+Trên máy phát triển, dùng `seat-hold-smoke --validation-only --small-data` cùng đường dẫn D-showtime để chạy sáu lượt kiểm tra. Kết quả smoke giúp xác minh kịch bản và báo cáo. Kết luận Pha 2 dùng ma trận Kaggle CPU.
+
 ### Kiểm tra triển khai trên máy phát triển
 
 Khởi chạy các dịch vụ riêng của bộ kiểm thử:
