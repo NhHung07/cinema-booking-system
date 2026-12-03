@@ -247,6 +247,12 @@ Bộ tạo tải vòng đặt vé áp dụng timeout kết nối và đọc ph�
 
 So sánh **vé thành công/giây**, p95 đọc và ghi, timeout và tỷ lệ từ chối. `completed_rps` bao gồm cả phản hồi 409 và 503. Các tỷ lệ lỗi và từ chối dùng cùng mẫu số là số yêu cầu bắt đầu trong cửa sổ đo. `booking-timing.csv` có thời gian lấy kết nối (gồm mở kết nối hoặc pre-ping nếu có), giữ kết nối, truy vấn xác thực, khoảng từ khi xác thực xong đến khi vào handler và thời gian xử lý đặt vé. p95 của các giai đoạn là giới hạn trên của bucket histogram. `result.json` giữ chênh lệch bucket và phân phối quyết định nhận tải theo PID.
 
+### Đo chi phí idempotency của API đặt vé
+
+Gắn bundle từ nhánh idempotency vào [notebook đo chi phí](../experiments/phase2/kaggle_booking_idempotency.ipynb) trên Kaggle CPU. Chạy kiểm chứng chức năng và hai lượt smoke, rồi đo 12 lượt. D0 và D-keyed cùng dùng cấu hình D0 tại R2 với 50 và 100 người dùng, mỗi cấu hình lặp ba lần tại từng mức tải. D-keyed gửi key mới cho từng thao tác. Việc gửi lại cùng key thuộc kiểm thử chức năng.
+
+Xem `summary.csv` và `runs.csv` để đối chiếu p95, lỗi, SQL trên yêu cầu và kích thước bảng gồm index. Chỉ số `committed_booking_rps` đếm đơn qua dấu thời gian ngay sau khi ứng dụng nhận kết quả commit. Runner đối chiếu tổng dấu thời gian với số đơn mới trong database, và cả hai cấu hình chịu cùng chi phí ghi dấu. Chỉ số `successful_booking_rps` đếm phản hồi 201 mà client quan sát được. Số hàng và dung lượng thu sau khi dừng tải gồm cả warm-up và drain. Nếu ở 50 người dùng số đơn commit mỗi giây giảm hơn 5%, kiểm tra chi phí ghi trước khi mở rộng sử dụng. Ma trận chỉ hoàn tất khi báo `idempotency_cost_complete=true`.
+
 ### Kiểm tra triển khai trên máy phát triển
 
 Khởi chạy các dịch vụ riêng của bộ kiểm thử:

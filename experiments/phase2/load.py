@@ -21,6 +21,7 @@ from locust import FastHttpUser, task, constant, constant_pacing
 from locust.env import Environment
 
 from experiments.phase2.config import BOOKING_CLIENT_TIMEOUT_SECONDS, BOOKING_USER_PERIOD_SECONDS, BOOKING_VARIANTS, RunSpec, SEED
+from experiments.phase2.config import KEYED_BOOKING_VARIANT
 from experiments.phase2.dataset import DatasetSpec, allocation_pair
 from experiments.phase2.environment import write_json
 from experiments.phase2.results import RequestLedger, booking_overloaded, classify_wave, summarize_waves
@@ -97,6 +98,8 @@ class CinemaUser(FastHttpUser):
                 else:
                     response.failure("booking_overloaded" if overloaded else f"unexpected_status_{status}")
                 if status == 201:
+                    if response.headers.get("Idempotency-Replayed") and self.state.spec.variant == KEYED_BOOKING_VARIANT:
+                        self.state.errors.append("unexpected_replay_for_unique_operation")
                     try:
                         if not isinstance(response.json().get("id"), int):
                             self.state.errors.append("invalid_booking_response")
@@ -138,9 +141,12 @@ class CinemaUser(FastHttpUser):
 
     def book(self, allocation, kind):
         showtime, seat = allocation_pair(allocation, self.state.dataset)
+        headers = {"Authorization": "Bearer " + self.token}
+        if self.state.spec.variant == KEYED_BOOKING_VARIANT:
+            headers["Idempotency-Key"] = f"phase2-{self.index}-{self.sequence}"
         return self.send_request("POST", "/bookings", kind, 201,
                                  json={"showtime_id": showtime, "seat_ids": [seat]},
-                                 headers={"Authorization": "Bearer " + self.token})
+                                 headers=headers)
 
     @task
     def request(self):

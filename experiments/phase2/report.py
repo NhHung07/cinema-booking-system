@@ -11,7 +11,7 @@ from experiments.phase2.results import experiment_summary
 
 def flatten(row: dict) -> dict:
     result = {key: row.get(key) for key in ["variant", "scenario", "users", "repeat", "valid", "completed_rps",
-              "successful_booking_rps", "unexpected_failure_ratio", "infrastructure_error", "waves_per_second",
+              "successful_booking_rps", "committed_booking_rps", "unexpected_failure_ratio", "infrastructure_error", "waves_per_second",
               "booking_rejection_ratio", "failure_including_rejections_ratio", "successful_booking_ratio",
               "no_http_response", "client_timeouts", "http_500", "other_503",
               "winning_waves_per_second", "no_winner_wave_ratio", "unexpected_waves"]}
@@ -25,6 +25,9 @@ def flatten(row: dict) -> dict:
     for group, data in row.get("groups", {}).items():
         for field in ["count", "p50_ms", "p95_ms", "p99_ms"]:
             result[f"{group}_{field}"] = data.get(field)
+    for key in ("idempotency_rows", "idempotency_bytes", "idempotency_pending"):
+        if key in row.get("integrity", {}):
+            result[key] = row["integrity"][key]
     return result
 
 
@@ -41,7 +44,8 @@ def generate_report(root: Path) -> dict:
     rows = [json.loads(path.read_text()) for path in sorted(root.glob("[0-9]*/result.json"))]
     expected = metadata["matrix"]
     summary = experiment_summary(metadata, rows)
-    booking_profile = metadata["profile"].startswith("booking-")
+    idempotency_profile = metadata["profile"].startswith("idempotency-")
+    booking_profile = metadata["profile"].startswith("booking-") or idempotency_profile
     variants = sorted({spec["variant"] for spec in expected})
     write_json(root / "summary.json", summary)
     _csv(root / "runs.csv", [flatten(row) for row in rows])
@@ -140,6 +144,8 @@ def generate_report(root: Path) -> dict:
     index = {(g["variant"], g["scenario"], g["users"]): g for g in summary["groups"]}
     pairs = ([("D1", "D0"), ("D2", "D1"), ("D2", "D0"), ("D-limit", "D0")] if booking_profile
              else [("B", "A"), ("C", "A"), ("D", "C"), ("D", "B"), ("D", "A")])
+    if idempotency_profile:
+        pairs = [("D-keyed", "D0")]
     for scenario in ["R1", "R2", "R3", "R4"]:
         for users in sorted({g["users"] for g in summary["groups"]}):
             for after, before in pairs:
@@ -149,10 +155,18 @@ def generate_report(root: Path) -> dict:
                                         "rps_change_percent": (left["completed_rps_median"] / right["completed_rps_median"] - 1) * 100,
                                         "successful_booking_rps_after": left.get("successful_booking_rps_median"),
                                         "successful_booking_rps_before": right.get("successful_booking_rps_median"),
+                                        "committed_booking_rps_after": left.get("committed_booking_rps_median"),
+                                        "committed_booking_rps_before": right.get("committed_booking_rps_median"),
                                         "after_repeats": left["repeats"], "before_repeats": right["repeats"]})
     _csv(root / "comparisons.csv", comparisons)
 
-    if booking_profile:
+    if idempotency_profile:
+        status = ("Đã đủ ma trận đo chi phí idempotency trên Kaggle." if summary["idempotency_cost_complete"]
+                  else f"Chế độ {metadata['profile']}. Chưa có ma trận đo chi phí đầy đủ trên Kaggle.")
+        architecture = ("D0 đặt ghế không gửi key. D-keyed gửi một key mới cho mỗi đơn. Cả hai dùng cấu hình D0. "
+                        "Dùng committed_booking_rps để đo đơn đã commit, kể cả khi client mất phản hồi. "
+                        "Số hàng và kích thước bảng kể cả index sau mỗi lượt có trong runs.csv.")
+    elif booking_profile:
         status = ("Đã đủ ma trận so sánh đặt vé trên Kaggle." if summary["booking_followup_complete"]
                   else f"Chế độ {metadata['profile']}. Chưa có ma trận so sánh đặt vé đầy đủ trên Kaggle.")
         architecture = ("D0 là cấu hình D đối chứng. D1 tách session xác thực. D2 kết hợp D1 và giới hạn 4 yêu cầu mỗi worker. "
@@ -181,7 +195,8 @@ def generate_report(root: Path) -> dict:
         for group in summary["groups"]:
             latencies = group["latencies"]
             booking_status = "conflict:201" if group["scenario"] == "R3" else "write:201"
-            values = (number(group.get("successful_booking_rps_median")),
+            booking_metric = "committed_booking_rps_median" if idempotency_profile else "successful_booking_rps_median"
+            values = (number(group.get(booking_metric)),
                       number(latencies.get("read:200", {}).get("p95_median_ms")),
                       number(latencies.get(booking_status, {}).get("p95_median_ms")),
                       number(group.get("unexpected_failure_ratio_median"), 100),
@@ -215,7 +230,8 @@ def main():
     parser.add_argument("output_root", type=Path)
     args = parser.parse_args()
     summary = generate_report(args.output_root)
-    print(json.dumps({key: summary[key] for key in ["valid_runs", "invalid_runs", "primary_complete", "booking_followup_complete"]}))
+    print(json.dumps({key: summary[key] for key in ["valid_runs", "invalid_runs", "primary_complete",
+                                                  "booking_followup_complete", "idempotency_cost_complete"]}))
 
 
 if __name__ == "__main__":

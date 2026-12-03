@@ -17,16 +17,17 @@ import httpx
 import psycopg
 from redis import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from experiments.phase2.collect import ResourceSampler, metric_delta
 from experiments.phase2.config import (
     BOOKING_CLIENT_TIMEOUT_SECONDS, BOOKING_USER_PERIOD_SECONDS, BOOKING_VARIANTS,
+    IDEMPOTENCY_PROFILES, KEYED_BOOKING_VARIANT,
     PROFILES, RunSpec, build_matrix, variant_environment, variant_runtime,
 )
 from experiments.phase2.dataset import DatasetSpec, build_manifest, database_fingerprint, seed_database, verify_bookings
 from experiments.phase2.environment import inspect_environment, preflight, write_json
-from experiments.phase2.results import experiment_summary
+from experiments.phase2.results import experiment_summary, summarize_booking_commits
 from experiments.phase2.runtime import DatabaseAdmin, Processes, free_port, local_postgres, start_redis
 from experiments.phase2.source import ROOT, source_files
 
@@ -76,11 +77,16 @@ def check_redis(url: str) -> str:
 
 @contextmanager
 def api_server(url: str, variant: str, directory: Path, secret: str, namespace: str,
-               redis_url: str | None = None):
+               redis_url: str | None = None, *, trace_commits: bool = False):
     processes = Processes()
     directory.mkdir(parents=True, exist_ok=True)
     try:
         env = dict(os.environ, **variant_environment(variant, namespace))
+        env.pop("BOOKING_COMMIT_TRACE_DIR", None)
+        if trace_commits:
+            trace = directory / "booking-commit-trace"
+            trace.mkdir()
+            env["BOOKING_COMMIT_TRACE_DIR"] = str(trace.resolve())
         metrics = directory / "metrics"
         metrics.mkdir()
         env.update(DATABASE_URL=sqlalchemy_url(url), JWT_SECRET_KEY=secret,
@@ -128,7 +134,8 @@ def prime(host: str, manifest: dict):
 
 
 def run_one(admin: DatabaseAdmin, snapshot: str, manifest: dict, fingerprint: dict,
-            spec: RunSpec, directory: Path, redis_url: str | None, postgres_pid: int | None) -> dict:
+            spec: RunSpec, directory: Path, redis_url: str | None, postgres_pid: int | None,
+            *, trace_commits: bool = False) -> dict:
     directory.mkdir()
     write_json(directory / "spec.json", spec.to_dict())
     write_json(directory / "state.json", {"status": "running", "started_at": datetime.now(timezone.utc).isoformat()})
@@ -143,7 +150,8 @@ def run_one(admin: DatabaseAdmin, snapshot: str, manifest: dict, fingerprint: di
             raise RuntimeError("Snapshot fingerprint mismatch")
         engine.dispose()
         secret = secrets.token_hex(32)
-        with api_server(url, spec.variant, directory, secret, f"{admin.owner}_{directory.name}", redis_url) as (host, roots):
+        with api_server(url, spec.variant, directory, secret, f"{admin.owner}_{directory.name}", redis_url,
+                        trace_commits=trace_commits) as (host, roots):
             if spec.scenario in {"R1", "R4"}:
                 prime(host, manifest)
             result.update(_measure(host, roots, postgres_pid, url, spec, directory, processes, secret))
@@ -153,6 +161,21 @@ def run_one(admin: DatabaseAdmin, snapshot: str, manifest: dict, fingerprint: di
         timeout_count = int(result.get("all_statuses", {}).get("0", 0))
         integrity["unacknowledged_commits"] = extra
         integrity["acknowledgements_consistent"] = 0 <= extra <= timeout_count
+        if trace_commits:
+            result.update(summarize_booking_commits(
+                directory / "booking-commit-trace", result["measurement_start_monotonic"],
+                result["measurement_end_monotonic"], integrity["new_bookings"]))
+            integrity["valid"] = integrity["valid"] and result["commit_trace_valid"]
+            with engine.connect() as conn:
+                count, pending, size = conn.execute(text(
+                    "SELECT count(*), count(*) FILTER (WHERE booking_id IS NULL), "
+                    "pg_total_relation_size('booking_idempotency') FROM booking_idempotency"
+                )).one()
+            expected = integrity["new_bookings"] if spec.variant == KEYED_BOOKING_VARIANT else 0
+            integrity["idempotency_rows"] = count
+            integrity["idempotency_pending"] = pending
+            integrity["idempotency_bytes"] = size
+            integrity["valid"] = integrity["valid"] and count == expected and pending == 0
         result["integrity"] = integrity
         result["valid"] = bool(result.get("valid")) and integrity["valid"] and integrity["acknowledgements_consistent"]
     except (Exception, KeyboardInterrupt) as exc:
@@ -222,7 +245,7 @@ def finalize_experiment(admin, output: Path, metadata: dict, rows: list[dict]) -
 
 
 def execute(args) -> int:
-    if args.validation_only and args.profile not in {"smoke", "booking-smoke", "booking-diagnostic"}:
+    if args.validation_only and args.profile not in {"smoke", "booking-smoke", "booking-diagnostic", "idempotency-smoke"}:
         raise ValueError("Validation mode is restricted to smoke and booking diagnostics")
     if (args.small_data or args.limit_runs) and not args.validation_only:
         raise ValueError("Reduced runs/data require explicit --validation-only")
@@ -299,7 +322,8 @@ def execute(args) -> int:
                     or source_fingerprints() != source):
                     raise RuntimeError("Experiment environment changed")
                 print(f"[{index}/{len(runs)}] {spec.variant} {spec.scenario} users={spec.users} repeat={spec.repeat}", flush=True)
-                row = run_one(admin, snapshot, manifest, fingerprint, spec, output / f"{index:03}", redis_url, postgres_pid)
+                row = run_one(admin, snapshot, manifest, fingerprint, spec, output / f"{index:03}", redis_url,
+                              postgres_pid, trace_commits=args.profile in IDEMPOTENCY_PROFILES)
                 rows.append(row)
                 write_json(output / "summary.json", experiment_summary(metadata, rows))
                 if row.get("infrastructure_error") or row.get("cleanup_errors"):

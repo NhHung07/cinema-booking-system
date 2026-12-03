@@ -14,7 +14,7 @@ def create_session_factory(database_url: str, settings: Settings | None = None) 
         if settings.metrics_enabled:
             from app.infrastructure.observability import BookingMeasuredPool
             options["poolclass"] = BookingMeasuredPool
-    engine = create_engine(database_url, pool_pre_ping=True, **options)
+    engine = create_engine(database_url, pool_pre_ping=True, hide_parameters=True, **options)
     if settings is not None and settings.metrics_enabled:
         from app.infrastructure.observability import instrument_engine
         instrument_engine(engine)

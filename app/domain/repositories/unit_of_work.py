@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 
+from app.domain.repositories.booking_idempotency_repository import BookingIdempotencyRepository
 from app.domain.repositories.booking_repository import BookingRepository
 from app.domain.repositories.movie_repository import MovieRepository
 from app.domain.repositories.seat_repository import SeatRepository
@@ -18,6 +19,7 @@ class UnitOfWork(ABC):
     showtimes: ShowtimeRepository
     seats: SeatRepository
     bookings: BookingRepository
+    booking_idempotency: BookingIdempotencyRepository
 
     @abstractmethod
     def __enter__(self) -> "UnitOfWork": ...

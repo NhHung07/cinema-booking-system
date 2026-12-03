@@ -44,3 +44,11 @@ class InvalidBookingError(ApplicationError):
 
 class InvalidTokenError(ApplicationError):
     pass
+
+
+class InvalidIdempotencyKeyError(ApplicationError):
+    pass
+
+
+class IdempotencyKeyConflictError(ApplicationError):
+    pass
