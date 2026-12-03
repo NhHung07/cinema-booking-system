@@ -22,6 +22,7 @@ export interface Seat {
   seat_id: number;
   seat_number: string;
   available: boolean;
+  status: "AVAILABLE" | "HELD" | "BOOKED";
 }
 
 export interface SeatAvailability {

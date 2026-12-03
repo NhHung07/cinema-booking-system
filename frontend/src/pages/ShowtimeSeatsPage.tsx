@@ -10,10 +10,12 @@ import {
   AlertCircle,
 } from "lucide-react";
 
-import { createBooking } from "../api/bookingApi";
-import { getApiErrorMessage, getApiStatus } from "../api/errors";
+import {
+  confirmSeatHold, createSeatHold, getActiveSeatHold, getSeatHold, releaseSeatHold, type SeatHold,
+} from "../api/seatHoldApi";
+import { getApiCode, getApiErrorMessage, getApiStatus } from "../api/errors";
 import { getMovieById } from "../api/movieApi";
-import { getShowtimes, getShowtimeSeats } from "../api/showtimeApi";
+import { getShowtime, getShowtimeSeats } from "../api/showtimeApi";
 import { BookingTicketModal } from "../components/BookingTicketModal";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
@@ -29,9 +31,21 @@ function seatRow(seatNumber: string): string {
 }
 
 export function ShowtimeSeatsPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isAuthenticated, userEmail } = useAuth();
   const { showtimeId: showtimeIdParam } = useParams();
-  const showtimeId = Number(showtimeIdParam);
+  return <SeatCheckout key={`${showtimeIdParam}:${userEmail ?? ""}:${isAdmin}:${isAuthenticated}`}
+                       showtimeId={Number(showtimeIdParam)} isAdmin={isAdmin}
+                       account={isAuthenticated && !isAdmin ? userEmail : null} />;
+}
+
+function SeatCheckout({ showtimeId, isAdmin, account }: {
+  showtimeId: number; isAdmin: boolean; account: string | null;
+}) {
+  const canBook = account !== null;
+  const storageKey = `cinema:seat-hold:${account}:${showtimeId}`;
+  const [hold, setHold] = useState<SeatHold | null>(null);
+  const [clock, setClock] = useState(Date.now);
+  const [needsStatusCheck, setNeedsStatusCheck] = useState(false);
 
   const [seats, setSeats] = useState<Seat[]>([]);
   const [selectedSeatIds, setSelectedSeatIds] = useState<number[]>([]);
@@ -56,26 +70,32 @@ export function ShowtimeSeatsPage() {
     setError(null);
     setIsLoading(true);
     try {
-      // Tải danh sách ghế
-      const availabilityPromise = getShowtimeSeats(showtimeId);
-      // Tải tất cả lịch chiếu để tìm movie_id của lịch chiếu này
-      const showtimesPromise = getShowtimes();
-
-      const [availability, allShowtimes] = await Promise.all([
-        availabilityPromise,
-        showtimesPromise,
-      ]);
-
+      // Booking recovery is independent of display metadata.
+      void getShowtime(showtimeId)
+        .then(async (foundShowtime) => {
+          setShowtime(foundShowtime);
+          setMovie(await getMovieById(foundShowtime.movie_id));
+        })
+        .catch(() => { /* The booking ID remains available without poster metadata. */ });
+      const availability = await getShowtimeSeats(showtimeId);
       setSeats(availability.seats);
       setSelectedSeatIds([]);
-
-      const foundShowtime = allShowtimes.find((st) => st.id === showtimeId);
-      if (foundShowtime) {
-        setShowtime(foundShowtime);
-        const movieData = await getMovieById(foundShowtime.movie_id);
-        setMovie(movieData);
+      if (canBook) {
+        const saved = readSavedHold();
+        let recovered: SeatHold | null = null;
+        if (saved) {
+          try {
+            recovered = await getSeatHold(saved);
+          } catch (requestError) {
+            if (getApiStatus(requestError) !== 404) throw requestError;
+            saveHold(null);
+          }
+        }
+        recovered ??= await getActiveSeatHold(showtimeId);
+        if (recovered) applyHold(recovered, availability.seats);
       }
     } catch (requestError) {
+      if (canBook) setNeedsStatusCheck(true);
       setError(getApiErrorMessage(requestError, "Không thể tải sơ đồ ghế của suất chiếu."));
     } finally {
       setIsLoading(false);
@@ -84,8 +104,18 @@ export function ShowtimeSeatsPage() {
 
   useEffect(() => {
     void loadData();
-  }, [showtimeIdParam]);
+  }, []);
 
+  useEffect(() => {
+    if (hold?.status !== "ACTIVE") return;
+    setClock(Date.now());
+    const interval = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [hold]);
+
+  const remainingSeconds = hold?.status === "ACTIVE"
+    ? Math.max(0, Math.ceil((Date.parse(hold.expires_at) - clock) / 1000))
+    : 0;
   const selectedSeats = useMemo(
     () => seats.filter((seat) => selectedSeatIds.includes(seat.seat_id)),
     [seats, selectedSeatIds],
@@ -125,19 +155,62 @@ export function ShowtimeSeatsPage() {
     return { standardCount: standard, vipCount: vip, totalPrice: total };
   }, [selectedSeats]);
 
-  const bookedSeatsCount = useMemo(() => seats.filter((s) => !s.available).length, [seats]);
+  const bookedSeatsCount = useMemo(() => seats.filter((seat) => seat.status === "BOOKED").length, [seats]);
+  const heldSeatsCount = useMemo(() => seats.filter((seat) => seat.status === "HELD").length, [seats]);
   const availableSeatsCount = useMemo(() => seats.filter((s) => s.available).length, [seats]);
   const occupancyPercentage = useMemo(() => {
     return seats.length > 0 ? Math.round((bookedSeatsCount / seats.length) * 100) : 0;
   }, [seats, bookedSeatsCount]);
 
+  function readSavedHold() {
+    try {
+      return window.sessionStorage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  }
+
+  function saveHold(id: string | null) {
+    try {
+      if (id === null) window.sessionStorage.removeItem(storageKey);
+      else window.sessionStorage.setItem(storageKey, id);
+    } catch {
+      // The server can still restore active holds when browser storage is unavailable.
+    }
+  }
+
+  function applyHold(current: SeatHold, currentSeats = seats) {
+    setNeedsStatusCheck(false);
+    if (current.status === "CONFIRMED" && current.booking_id !== null) {
+      saveHold(current.hold_id);
+      setConfirmedSeats(currentSeats.filter((seat) => current.seat_ids.includes(seat.seat_id)));
+      setLastBookingId(current.booking_id);
+      setSuccessModalOpen(true);
+      setHold(null);
+      setSelectedSeatIds([]);
+    } else if (current.status === "ACTIVE") {
+      saveHold(current.hold_id);
+      setClock(Date.now());
+      setHold(current);
+      setSelectedSeatIds(current.seat_ids);
+    } else {
+      saveHold(null);
+      setHold(null);
+      setSelectedSeatIds([]);
+      setError(current.status === "EXPIRED" ? "Lượt giữ ghế đã hết hạn. Vui lòng chọn lại." : "Lượt giữ ghế đã được hủy.");
+    }
+  }
+
+  async function refreshSeats() {
+    try {
+      setSeats((await getShowtimeSeats(showtimeId)).seats);
+    } catch {
+      // Keep the hold or confirmed booking visible if refreshing the map fails.
+    }
+  }
+
   function toggleSeat(seat: Seat) {
-    if (isAdmin) {
-      return;
-    }
-    if (!seat.available) {
-      return;
-    }
+    if (!canBook || hold || isSubmitting || needsStatusCheck || !seat.available) return;
     setSelectedSeatIds((current) =>
       current.includes(seat.seat_id)
         ? current.filter((seatId) => seatId !== seat.seat_id)
@@ -145,48 +218,85 @@ export function ShowtimeSeatsPage() {
     );
   }
 
-  function removeSeat(seatId: number) {
-    if (isAdmin) return;
-    setSelectedSeatIds((current) => current.filter((id) => id !== seatId));
-  }
-
-  async function handleBooking() {
-    if (isAdmin) {
-      setError("Tài khoản quản trị viên không thể thực hiện đặt vé.");
-      return;
-    }
-    if (selectedSeatIds.length === 0) {
-      return;
-    }
+  async function startHold() {
+    if (!canBook || hold || isSubmitting || !selectedSeatIds.length) return;
     setError(null);
     setIsSubmitting(true);
     try {
-      const booking = await createBooking({
-        showtime_id: showtimeId,
-        seat_ids: selectedSeatIds,
-      });
-
-      // Lưu các ghế đã xác nhận cho modal hóa đơn (receipt)
-      setConfirmedSeats(selectedSeats);
-      setLastBookingId(booking.id);
-      setSuccessModalOpen(true);
-
-      // Làm mới trạng thái ghế còn trống
-      const availability = await getShowtimeSeats(showtimeId);
-      setSeats(availability.seats);
-      setSelectedSeatIds([]);
+      applyHold(await createSeatHold({ showtime_id: showtimeId, seat_ids: selectedSeatIds }));
+      await refreshSeats();
     } catch (requestError) {
-      if (getApiStatus(requestError) === 409) {
-        // Xung đột ghế (Seat conflict)
-        const availability = await getShowtimeSeats(showtimeId);
-        setSeats(availability.seats);
+      const status = getApiStatus(requestError);
+      if (getApiCode(requestError) === "seats_unavailable") {
+        await refreshSeats();
         setSelectedSeatIds([]);
-        setError(
-          "Rất tiếc! Một hoặc nhiều ghế bạn chọn vừa được người khác đặt trước. Vui lòng chọn ghế khác.",
-        );
+        setError("Một hoặc nhiều ghế vừa được giữ hoặc đặt. Vui lòng chọn lại.");
+      } else if (status === undefined || status >= 500 || getApiCode(requestError) === "active_hold_exists") {
+        setNeedsStatusCheck(true);
+        setError("Chưa xác nhận được lượt giữ ghế. Hãy kiểm tra trạng thái trước khi gửi lại.");
       } else {
-        setError(getApiErrorMessage(requestError, "Không thể hoàn tất đặt vé."));
+        setError(getApiErrorMessage(requestError, "Không thể giữ ghế."));
       }
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function checkHold() {
+    if (!canBook || isSubmitting) return;
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      const saved = hold?.hold_id ?? readSavedHold();
+      const current = saved ? await getSeatHold(saved) : await getActiveSeatHold(showtimeId);
+      if (current) applyHold(current);
+      else {
+        setNeedsStatusCheck(false);
+        setSelectedSeatIds([]);
+        setError("Chưa có lượt giữ ghế còn hiệu lực. Bạn có thể chọn và giữ ghế lại.");
+      }
+      await refreshSeats();
+    } catch (requestError) {
+      if (getApiStatus(requestError) === 404) {
+        saveHold(null);
+        setHold(null);
+        setSelectedSeatIds([]);
+        setNeedsStatusCheck(false);
+        await refreshSeats();
+      }
+      setError(getApiErrorMessage(requestError, "Không thể kiểm tra lượt giữ ghế. Hãy thử lại khi có mạng."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function completeHold() {
+    if (!hold || isSubmitting || needsStatusCheck) return;
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      applyHold(await confirmSeatHold(hold.hold_id));
+      await refreshSeats();
+    } catch {
+      setNeedsStatusCheck(true);
+      setError("Chưa nhận được kết quả đặt vé. Hãy kiểm tra chính lượt giữ này trước khi đặt lại.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function changeSeats() {
+    if (!hold || isSubmitting || needsStatusCheck) return;
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await releaseSeatHold(hold.hold_id);
+      applyHold({ ...hold, status: "RELEASED" });
+      setError(null);
+      await refreshSeats();
+    } catch {
+      setNeedsStatusCheck(true);
+      setError("Chưa xác nhận được việc nhả ghế. Hãy kiểm tra trạng thái.");
     } finally {
       setIsSubmitting(false);
     }
@@ -301,7 +411,7 @@ export function ShowtimeSeatsPage() {
               <span>Đã bán: <strong>{bookedSeatsCount}</strong></span>
             </div>
             <div className="metric-chip" style={{ color: "#10b981" }}>
-              <span>Trống: <strong>{availableSeatsCount}</strong></span>
+              <span>Trống: <strong>{availableSeatsCount}</strong> · Đang giữ: <strong>{heldSeatsCount}</strong></span>
             </div>
             <div className="metric-chip">
               <span>Lấp đầy: <strong>{occupancyPercentage}%</strong></span>
@@ -341,10 +451,14 @@ export function ShowtimeSeatsPage() {
               <span className="legend-seat-sample legend-seat--selected" />
               <div className="legend-text">
                 <span>Đang chọn</span>
-                <small>Đang giữ</small>
+                <small>Chưa xác nhận giữ</small>
               </div>
             </div>
           ) : null}
+          <div className="legend-item">
+            <span className="legend-seat-sample legend-seat--held" />
+            <div className="legend-text"><span>Đang giữ</span><small>Không khả dụng</small></div>
+          </div>
           <div className="legend-item">
             <span className="legend-seat-sample legend-seat--booked" />
             <div className="legend-text">
@@ -366,6 +480,7 @@ export function ShowtimeSeatsPage() {
                       key={seat.seat_id}
                       seat={seat}
                       selected={selectedSeatIds.includes(seat.seat_id)}
+                      disabled={!canBook || !!hold || isSubmitting || needsStatusCheck}
                       onToggle={toggleSeat}
                     />
                   ))}
@@ -424,7 +539,9 @@ export function ShowtimeSeatsPage() {
         <aside className="booking-summary-dock">
           <div className="dock-content">
             <div className="dock-seats-info">
-              <span className="dock-label">Ghế đã chọn ({selectedSeats.length})</span>
+              <span className="dock-label">{hold ? "Xem lại đơn đặt vé" : "Ghế đã chọn"} ({selectedSeats.length})</span>
+              {hold && <span>Suất {formatDateTime(showtime?.start_time)} · Phòng {showtime?.room_name}</span>}
+              {hold && <span>Thời gian giữ còn lại: {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, "0")}</span>}
               {selectedSeats.length === 0 ? (
                 <span className="dock-placeholder">Vui lòng chọn ghế trên sơ đồ</span>
               ) : (
@@ -435,14 +552,15 @@ export function ShowtimeSeatsPage() {
                       className={`dock-chip ${isVipSeat(s.seat_number) ? "dock-chip--vip" : ""}`}
                     >
                       <span>{s.seat_number}</span>
-                      <button
+                      {!hold && <button
                         type="button"
                         className="dock-chip-remove"
-                        onClick={() => removeSeat(s.seat_id)}
+                        disabled={isSubmitting || needsStatusCheck}
+                        onClick={() => toggleSeat(s)}
                         aria-label={`Bỏ chọn ghế ${s.seat_number}`}
                       >
                         <X size={12} />
-                      </button>
+                      </button>}
                     </span>
                   ))}
                 </div>
@@ -469,28 +587,38 @@ export function ShowtimeSeatsPage() {
             </div>
 
             <div className="dock-action">
+              {hold && !needsStatusCheck && remainingSeconds > 0 && (
+                <button className="button button--secondary" type="button"
+                        disabled={isSubmitting} onClick={() => void changeSeats()}>Đổi ghế</button>
+              )}
               <button
                 className="button button--large button--glow"
                 type="button"
-                onClick={() => void handleBooking()}
-                disabled={selectedSeatIds.length === 0 || isSubmitting}
+                onClick={() => {
+                  if (needsStatusCheck || (hold && !remainingSeconds)) void checkHold();
+                  else if (hold) void completeHold();
+                  else void startHold();
+                }}
+                disabled={!canBook || isSubmitting || (!selectedSeatIds.length && !needsStatusCheck && !hold)}
               >
                 <Ticket size={18} />
-                <span>
-                  {isSubmitting
-                    ? "Đang xác nhận..."
-                    : `Thanh toán (${formatCurrency(totalPrice)})`}
-                </span>
+                <span>{isSubmitting ? "Đang xử lý..." :
+                  needsStatusCheck || (hold && !remainingSeconds) ? "Kiểm tra trạng thái" :
+                  hold ? "Xác nhận đặt vé" : "Tiếp tục"}</span>
               </button>
             </div>
           </div>
         </aside>
       )}
 
-      {/* Modal hóa đơn đặt vé thành công */}
+      {successModalOpen && (!movie || !showtime) && lastBookingId !== null && (
+        <div className="alert" role="status">
+          Đã xác nhận đơn #{lastBookingId}. <Link to="/my-bookings">Xem vé của tôi</Link>
+        </div>
+      )}
       <BookingTicketModal
         isOpen={successModalOpen}
-        onClose={() => setSuccessModalOpen(false)}
+        onClose={() => { saveHold(null); setSuccessModalOpen(false); }}
         movie={movie}
         showtime={showtime}
         selectedSeats={confirmedSeats}

@@ -52,8 +52,7 @@ def get_showtime(
     showtime_id: int,
     service: Annotated[CatalogService, Depends(get_catalog_service)],
 ) -> ShowtimeResponse:
-    showtime, _, _ = service.get_showtime_seats(showtime_id)
-    return ShowtimeResponse.model_validate(showtime)
+    return ShowtimeResponse.model_validate(service.get_showtime(showtime_id))
 
 
 @router.get("/{showtime_id}/seats", response_model=SeatAvailabilityResponse, summary="Get seat availability")
@@ -61,11 +60,13 @@ def get_showtime_seats(
     showtime_id: int,
     service: Annotated[CatalogService, Depends(get_catalog_service)],
 ) -> SeatAvailabilityResponse:
-    showtime, seats, booked_seat_ids = service.get_showtime_seats(showtime_id)
+    showtime, seats, booked_seat_ids, held_seat_ids = service.get_showtime_seats(showtime_id)
     return SeatAvailabilityResponse(
         showtime_id=showtime.id,
         seats=[
-            SeatResponse(seat_id=seat.id, seat_number=seat.label, available=seat.id not in booked_seat_ids)
+            SeatResponse(seat_id=seat.id, seat_number=seat.label,
+                         available=seat.id not in booked_seat_ids and seat.id not in held_seat_ids,
+                         status="BOOKED" if seat.id in booked_seat_ids else "HELD" if seat.id in held_seat_ids else "AVAILABLE")
             for seat in seats
         ],
     )

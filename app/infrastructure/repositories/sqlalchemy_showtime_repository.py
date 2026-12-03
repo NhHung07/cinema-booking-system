@@ -28,6 +28,11 @@ class SQLAlchemyShowtimeRepository(ShowtimeRepository):
         model = self._session.get(ShowtimeModel, showtime_id)
         return to_showtime(model) if model else None
 
+    def lock_by_id(self, showtime_id: int) -> Showtime | None:
+        model = self._session.scalar(select(ShowtimeModel).where(ShowtimeModel.id == showtime_id)
+                                     .with_for_update().execution_options(populate_existing=True))
+        return to_showtime(model) if model is not None else None
+
     def add(self, showtime: Showtime) -> Showtime:
         model = ShowtimeModel(
             movie_id=showtime.movie_id,

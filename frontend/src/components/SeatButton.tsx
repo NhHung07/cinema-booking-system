@@ -5,24 +5,25 @@ import { getSeatPrice, isVipSeat } from "../utils/movieMeta";
 interface SeatButtonProps {
   seat: Seat;
   selected: boolean;
+  disabled?: boolean;
   onToggle: (seat: Seat) => void;
 }
 
-export function SeatButton({ seat, selected, onToggle }: SeatButtonProps) {
+export function SeatButton({ seat, selected, disabled = false, onToggle }: SeatButtonProps) {
   const isVip = isVipSeat(seat.seat_number);
   const price = getSeatPrice(seat.seat_number);
 
   let statusClass = "seat-btn--available";
-  if (!seat.available) {
-    statusClass = "seat-btn--booked";
-  } else if (selected) {
+  if (selected) {
     statusClass = "seat-btn--selected";
+  } else if (!seat.available) {
+    statusClass = seat.status === "HELD" ? "seat-btn--held" : "seat-btn--booked";
   } else if (isVip) {
     statusClass = "seat-btn--vip";
   }
 
   const tooltipText = !seat.available
-    ? `Ghế ${seat.seat_number} (Đã được đặt)`
+    ? `Ghế ${seat.seat_number} (${seat.status === "HELD" ? "Đang được giữ" : "Đã được đặt"})`
     : selected
     ? `Ghế ${seat.seat_number} (${isVip ? "VIP" : "Thường"}) - ${formatCurrency(price)} [Đang chọn]`
     : `Ghế ${seat.seat_number} (${isVip ? "VIP" : "Thường"}) - ${formatCurrency(price)}`;
@@ -30,7 +31,7 @@ export function SeatButton({ seat, selected, onToggle }: SeatButtonProps) {
   return (
     <button
       className={`seat-btn ${statusClass}`}
-      disabled={!seat.available}
+      disabled={disabled || !seat.available}
       type="button"
       onClick={() => onToggle(seat)}
       title={tooltipText}

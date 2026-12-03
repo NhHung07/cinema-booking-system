@@ -64,7 +64,6 @@ def test_idempotency_migration_preserves_existing_bookings(database, tmp_path):
     migrate(url, tmp_path / "upgrade.log")
     assert database_fingerprint(engine) == before
     with engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0004_booking_idempotency"
         assert conn.scalar(text("SELECT count(*) FROM booking_idempotency")) == 0
 
 
@@ -301,3 +300,125 @@ def test_two_workers_limit_booking_while_postgres_is_waiting(database, tmp_path)
         assert metrics["booking_rejected"] == sum(r.status_code == 503 for r in responses)
         assert len(metrics["booking_admission_by_worker"]) == 2
         assert verify_bookings(engine, manifest["spec"]["bookings"])["valid"]
+
+
+def test_seat_hold_migration_preserves_previous_schema_and_bookings(database, tmp_path):
+    _, _, url, engine, _ = database
+    before = database_fingerprint(engine)
+    env = dict(os.environ, DATABASE_URL=url.replace("postgresql://", "postgresql+psycopg://", 1))
+    subprocess.run([sys.executable, "-m", "alembic", "downgrade", "0004_booking_idempotency"],
+                   env=env, capture_output=True, check=True)
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT to_regclass('seat_holds')")) is None
+        assert conn.scalar(text("SELECT to_regclass('booking_idempotency')")) == "booking_idempotency"
+    migrate(url, tmp_path / "hold-upgrade.log")
+    assert database_fingerprint(engine) == before
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0005_seat_holds"
+
+
+def test_two_workers_arbitrate_hold_direct_booking_and_confirmation(database, tmp_path):
+    from app.core.config import Settings
+    from app.core.security import create_access_token
+    from experiments.phase2.collect import metric_delta
+
+    _, _, url, engine, manifest = database
+    settings = Settings(jwt_secret_key=uuid.uuid4().hex * 2)
+    showtime, seat = allocation_pair(manifest["available"][0], DatasetSpec(**manifest["spec"]))
+    payload = {"showtime_id": showtime, "seat_ids": [seat]}
+    headers = [{"Authorization": "Bearer " + create_access_token(i, settings)} for i in range(1, 13)]
+
+    with api_server(url, "D0", tmp_path, settings.jwt_secret_key, namespace="seat_hold_race",
+                    redis_url=os.environ.get("PHASE2_REDIS_URL")) as (host, _):
+        before = httpx.get(host + "/metrics").text
+
+        def race(path, requests):
+            barrier = Barrier(len(requests), timeout=10)
+
+            def send(data):
+                endpoint, auth, body = data
+                with httpx.Client(timeout=10) as client:
+                    barrier.wait()
+                    return client.post(host + endpoint, headers=auth, json=body)
+
+            with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+                return list(pool.map(send, [(request_path or path, auth, body)
+                                            for request_path, auth, body in requests]))
+
+        results = race("/seat-holds", [("", auth, payload) for auth in headers])
+        assert sorted(response.status_code for response in results) == [201] + [409] * 11
+        winner = next(i for i, response in enumerate(results) if response.status_code == 201)
+        hold_id = results[winner].json()["hold_id"]
+        owner = headers[winner]
+        confirm_path = f"/seat-holds/{hold_id}/confirm"
+        responses = race(confirm_path, [("", owner, None)] * 11 + [("/bookings", headers[(winner + 1) % 12], payload)])
+        assert sorted(response.status_code for response in responses) == [200] * 10 + [201, 409]
+        assert len({response.json()["booking_id"] for response in responses if response.status_code != 409}) == 1
+        assert httpx.get(host + f"/seat-holds/{hold_id}", headers=owner).json()["status"] == "CONFIRMED"
+        next_showtime, next_seat = allocation_pair(manifest["available"][1], DatasetSpec(**manifest["spec"]))
+        next_payload = {"showtime_id": next_showtime, "seat_ids": [next_seat]}
+        fresh_race = race("/seat-holds", [("", headers[0], next_payload), ("/bookings", headers[1], next_payload)])
+        assert sorted(response.status_code for response in fresh_race) == [201, 409]
+        extra_booking = int(fresh_race[1].status_code == 201)
+
+        last_showtime, last_seat = allocation_pair(manifest["available"][2], DatasetSpec(**manifest["spec"]))
+        last_owner = headers[2]
+        last_hold = httpx.post(host + "/seat-holds", headers=last_owner,
+                               json={"showtime_id": last_showtime, "seat_ids": [last_seat]})
+        assert last_hold.status_code == 201
+        last_path = host + f"/seat-holds/{last_hold.json()['hold_id']}"
+        barrier = Barrier(2, timeout=5)
+
+        def race_mutation(method, endpoint):
+            barrier.wait()
+            return httpx.request(method, endpoint, headers=last_owner, timeout=10)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            confirmation = pool.submit(race_mutation, "POST", last_path + "/confirm")
+            release = pool.submit(race_mutation, "DELETE", last_path)
+            confirm_response, release_response = confirmation.result(), release.result()
+        if confirm_response.status_code == 201:
+            extra_booking += 1
+            assert release_response.status_code == 409
+            assert release_response.json()["code"] == "hold_already_confirmed"
+        else:
+            assert release_response.status_code == 204 and confirm_response.status_code == 409
+            assert confirm_response.json()["code"] == "hold_released"
+        assert len(metric_delta(before, httpx.get(host + "/metrics").text)["worker_pids"]) == 2
+    integrity = verify_bookings(engine, manifest["spec"]["bookings"])
+    assert integrity["valid"] and integrity["new_bookings"] == 1 + extra_booking
+
+
+def test_hold_expires_while_confirm_waits_for_showtime_lock(database, tmp_path):
+    from app.core.config import Settings
+    from app.core.security import create_access_token
+
+    _, _, url, engine, manifest = database
+    settings = Settings(jwt_secret_key=uuid.uuid4().hex * 2)
+    showtime, seat = allocation_pair(manifest["available"][0], DatasetSpec(**manifest["spec"]))
+    payload = {"showtime_id": showtime, "seat_ids": [seat]}
+    auth = {"Authorization": "Bearer " + create_access_token(1, settings)}
+    with api_server(url, "C", tmp_path, settings.jwt_secret_key, namespace="seat_hold_expiry") as (host, _):
+        created = httpx.post(host + "/seat-holds", headers=auth, json=payload)
+        assert created.status_code == 201
+        hold_id = created.json()["hold_id"]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with engine.begin() as blocker:
+                blocker.execute(text("SELECT id FROM showtimes WHERE id=:id FOR UPDATE"), {"id": showtime})
+                # Set the expiry while confirmation is waiting on the showtime lock.
+                waiter = pool.submit(httpx.post, host + f"/seat-holds/{hold_id}/confirm", headers=auth, timeout=10)
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
+                    deadline = monotonic() + 5
+                    while monotonic() < deadline:
+                        waiting = observer.scalar(text(
+                            "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                            "AND wait_event_type='Lock' AND query LIKE '%FROM showtimes%FOR UPDATE%'"))
+                        if waiting:
+                            break
+                        sleep(.02)
+                    else:
+                        pytest.fail("Confirmation did not wait on the showtime lock")
+                blocker.execute(text("UPDATE seat_holds SET expires_at=clock_timestamp() WHERE id=:id"), {"id": hold_id})
+            result = waiter.result()
+        assert result.status_code == 409 and result.json()["code"] == "hold_expired"
+    assert verify_bookings(engine, manifest["spec"]["bookings"])["new_bookings"] == 0

@@ -12,6 +12,9 @@ class ShowtimeRepository(ABC):
     def get_by_id(self, showtime_id: int) -> Showtime | None: ...
 
     @abstractmethod
+    def lock_by_id(self, showtime_id: int) -> Showtime | None: ...
+
+    @abstractmethod
     def add(self, showtime: Showtime) -> Showtime: ...
 
     @abstractmethod

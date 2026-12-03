@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -61,6 +62,7 @@ class SeatResponse(BaseModel):
     seat_id: int
     seat_number: str
     available: bool
+    status: Literal["AVAILABLE", "HELD", "BOOKED"]
 
 
 class SeatAvailabilityResponse(BaseModel):

@@ -1,7 +1,7 @@
 from datetime import date, datetime
 
 from app.application.ports.catalog_cache import CatalogCache
-from app.core.exceptions import InvalidBookingError, MovieNotFoundError, ShowtimeNotFoundError
+from app.core.exceptions import InvalidBookingError, MovieNotFoundError, SeatHoldConflictError, ShowtimeNotFoundError
 from app.domain.entities import Movie, Seat, Showtime
 from app.domain.repositories.unit_of_work import UnitOfWork
 
@@ -111,7 +111,10 @@ class CatalogService:
             if movie is None:
                 raise MovieNotFoundError("Không tìm thấy phim")
             showtimes = uow.showtimes.list(movie_id=movie_id)
-            for st in showtimes:
+            for st in sorted(showtimes, key=lambda showtime: showtime.id):
+                if uow.showtimes.lock_by_id(st.id) is None:
+                    continue
+                self._reject_active_holds(uow, st.id)
                 booked_seat_ids = uow.bookings.booked_seat_ids(st.id)
                 if booked_seat_ids:
                     raise InvalidBookingError("Không thể xóa phim vì đã có suất chiếu có khách đặt vé")
@@ -122,9 +125,11 @@ class CatalogService:
 
     def update_showtime(self, showtime_id: int, room_name: str, start_time: datetime) -> Showtime:
         with self._unit_of_work as uow:
-            showtime = uow.showtimes.get_by_id(showtime_id)
+            showtime = uow.showtimes.lock_by_id(showtime_id)
             if showtime is None:
                 raise ShowtimeNotFoundError("Không tìm thấy suất chiếu")
+            if room_name.strip() != showtime.room_name or start_time != showtime.start_time:
+                self._reject_active_holds(uow, showtime_id)
             seats = uow.seats.list_by_room(room_name.strip())
             if not seats:
                 raise InvalidBookingError(f"Phòng chiếu '{room_name}' không tồn tại trong hệ thống")
@@ -145,9 +150,10 @@ class CatalogService:
 
     def delete_showtime(self, showtime_id: int) -> None:
         with self._unit_of_work as uow:
-            showtime = uow.showtimes.get_by_id(showtime_id)
+            showtime = uow.showtimes.lock_by_id(showtime_id)
             if showtime is None:
                 raise ShowtimeNotFoundError("Không tìm thấy suất chiếu")
+            self._reject_active_holds(uow, showtime_id)
             booked_seat_ids = uow.bookings.booked_seat_ids(showtime_id)
             if booked_seat_ids:
                 raise InvalidBookingError("Không thể xóa suất chiếu đã có khách đặt vé")
@@ -165,11 +171,23 @@ class CatalogService:
             self._cache.put_showtimes(movie_id, show_date, showtimes)
         return showtimes
 
-    def get_showtime_seats(self, showtime_id: int) -> tuple[Showtime, list[Seat], set[int]]:
+    @staticmethod
+    def _reject_active_holds(uow: UnitOfWork, showtime_id: int) -> None:
+        if uow.seat_holds.active_seat_ids(showtime_id, uow.seat_holds.now()):
+            raise SeatHoldConflictError("showtime_has_active_holds", "Suất chiếu đang có ghế được giữ")
+
+    def get_showtime(self, showtime_id: int) -> Showtime:
+        with self._unit_of_work as uow:
+            showtime = uow.showtimes.get_by_id(showtime_id)
+            if showtime is None:
+                raise ShowtimeNotFoundError("Showtime was not found")
+            return showtime
+
+    def get_showtime_seats(self, showtime_id: int) -> tuple[Showtime, list[Seat], set[int], set[int]]:
         with self._unit_of_work as uow:
             showtime = uow.showtimes.get_by_id(showtime_id)
             if showtime is None:
                 raise ShowtimeNotFoundError("Showtime was not found")
             seats = uow.seats.list_by_room(showtime.room_name)
-            booked_seat_ids = uow.bookings.booked_seat_ids(showtime_id)
-            return showtime, seats, booked_seat_ids
+            booked_seat_ids, held_seat_ids = uow.seat_holds.unavailable_snapshot(showtime_id)
+            return showtime, seats, booked_seat_ids, held_seat_ids

@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0)
     db_pool_timeout: float = Field(default=30, gt=0)
     booking_split_auth: bool = False
+    seat_hold_seconds: int = Field(default=300, ge=1)
+    seat_hold_max_seats: int = Field(default=6, ge=1)
     booking_max_in_flight_per_worker: int = Field(default=0, ge=0)
     catalog_cache_enabled: bool = False
     catalog_cache_namespace: str = Field(default="default", pattern=r"^[a-zA-Z0-9_-]+$")

@@ -14,6 +14,9 @@ class FakeShowtimes:
     def get_by_id(self, showtime_id: int) -> Showtime | None:
         return self.showtime if self.showtime and self.showtime.id == showtime_id else None
 
+    def lock_by_id(self, showtime_id: int) -> Showtime | None:
+        return self.get_by_id(showtime_id)
+
 
 class FakeSeats:
     def __init__(self, seats: list[Seat]) -> None:
@@ -54,11 +57,20 @@ class FakeBookings:
         self.reserved.difference_update((booking.showtime_id, seat_id) for seat_id in booking.seat_ids)
 
 
+class NoActiveHolds:
+    def now(self):
+        return datetime.now(UTC)
+
+    def active_seat_ids(self, showtime_id, now, seat_ids=None):
+        return set()
+
+
 class FakeUnitOfWork:
     def __init__(self, showtime: Showtime | None, seats: list[Seat]) -> None:
         self.showtimes = FakeShowtimes(showtime)
         self.seats = FakeSeats(seats)
         self.bookings = FakeBookings()
+        self.seat_holds = NoActiveHolds()
         self.committed = False
 
     def __enter__(self) -> "FakeUnitOfWork":
