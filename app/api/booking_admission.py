@@ -52,4 +52,3 @@ class BookingAdmissionMiddleware:
             self.in_flight -= 1
             if self.metrics:
                 BOOKING_IN_FLIGHT.dec()
-
