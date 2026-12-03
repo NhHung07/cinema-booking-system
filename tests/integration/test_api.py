@@ -1,4 +1,10 @@
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
+
+from app.core.config import Settings
+from app.core.security import create_access_token
+from app.main import create_app
 
 
 def _register_and_login(client: TestClient, email: str) -> dict[str, str]:
@@ -68,6 +74,30 @@ def test_cors_allows_the_vite_development_origin(client: TestClient) -> None:
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
 
 
+def test_split_booking_auth_returns_connection_before_booking(session_factory, catalog):
+    settings = Settings(jwt_secret_key="test-secret-key-with-at-least-thirty-two-bytes",
+                        booking_split_auth=True)
+    pool = session_factory.kw["bind"].pool
+    calls = []
+    event.listen(pool, "checkout", lambda *args: calls.append("checkout"))
+    event.listen(pool, "checkin", lambda *args: calls.append("checkin"))
+    with TestClient(create_app(settings=settings, session_factory=session_factory)) as client:
+        headers = _register_and_login(client, "split@example.com")
+        payload = {"showtime_id": catalog["showtime_id"], "seat_ids": [catalog["seat_1"]]}
+        calls.clear()
+        assert client.post("/bookings", json=payload).status_code == 401
+        assert calls == []
+        absent = {"Authorization": "Bearer " + create_access_token(999, settings)}
+        assert client.post("/bookings", json=payload, headers=absent).status_code == 401
+        assert calls == ["checkout", "checkin"]
+        calls.clear()
+        created = client.post("/bookings", json=payload, headers=headers)
+        assert created.status_code == 201
+        assert calls == ["checkout", "checkin", "checkout", "checkin"]
+        assert client.post("/bookings", json=payload, headers=headers).status_code == 409
+        assert client.delete(f"/bookings/{created.json()['id']}", headers=headers).status_code == 200
+
+
 def test_admin_create_movie_permissions(client: TestClient, session_factory) -> None:
     movie_payload = {
         "title": "Gladiator II",
@@ -117,7 +147,8 @@ def test_admin_create_movie_permissions(client: TestClient, session_factory) -> 
     assert any(m["id"] == created_data["id"] for m in all_movies.json())
 
 
-def test_admin_cannot_book_tickets(client: TestClient, catalog: dict[str, int], session_factory) -> None:
+@pytest.mark.parametrize("split_auth", [False, True])
+def test_admin_cannot_book_tickets(catalog: dict[str, int], session_factory, split_auth: bool) -> None:
     from app.core.security import hash_password
     from app.infrastructure.database.models import UserModel
 
@@ -131,21 +162,24 @@ def test_admin_cannot_book_tickets(client: TestClient, catalog: dict[str, int], 
         session.add(admin)
         session.commit()
 
-    login_resp = client.post(
-        "/auth/login",
-        json={"email": "admin_booking@example.com", "password": "adminpass123"},
-    )
-    assert login_resp.status_code == 200
-    admin_headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+    settings = Settings(jwt_secret_key="test-secret-key-with-at-least-thirty-two-bytes",
+                        booking_split_auth=split_auth)
+    with TestClient(create_app(settings=settings, session_factory=session_factory)) as client:
+        login_resp = client.post(
+            "/auth/login",
+            json={"email": "admin_booking@example.com", "password": "adminpass123"},
+        )
+        assert login_resp.status_code == 200
+        admin_headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
-    # Admin attempts to book a seat -> 403 Forbidden
-    booking_resp = client.post(
-        "/bookings",
-        json={"showtime_id": catalog["showtime_id"], "seat_ids": [catalog["seat_1"]]},
-        headers=admin_headers,
-    )
-    assert booking_resp.status_code == 403
-    assert "quản trị viên" in booking_resp.json()["detail"].lower() or "admin" in booking_resp.json()["detail"].lower()
+        # Admin attempts to book a seat -> 403 Forbidden
+        booking_resp = client.post(
+            "/bookings",
+            json={"showtime_id": catalog["showtime_id"], "seat_ids": [catalog["seat_1"]]},
+            headers=admin_headers,
+        )
+        assert booking_resp.status_code == 403
+        assert "quản trị viên" in booking_resp.json()["detail"].lower() or "admin" in booking_resp.json()["detail"].lower()
 
 
 def test_admin_image_upload_and_movie_creation(client: TestClient, session_factory) -> None:
@@ -354,4 +388,3 @@ def test_admin_update_and_delete_showtime(client: TestClient, catalog: dict[str,
     del_resp = client.delete(f"/showtimes/{st_id}", headers=admin_headers)
     assert del_resp.status_code == 200
     assert client.get(f"/showtimes/{st_id}").status_code == 404
-
