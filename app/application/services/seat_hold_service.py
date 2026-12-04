@@ -21,6 +21,8 @@ class SeatHoldService:
         seat_ids = sorted(seat_ids)
         with self._uow as uow:
             showtime = BookingService.lock_showtime(uow, showtime_id)
+            uow.seat_holds.lock_owner(showtime_id, user_id)
+            uow.seat_holds.lock_seats(showtime_id, seat_ids)
             now = uow.seat_holds.now()
             existing = uow.seat_holds.get_active(showtime_id, user_id, now)
             if existing:
@@ -40,7 +42,7 @@ class SeatHoldService:
     def get(self, user_id: int, hold_id: UUID) -> SeatHold:
         with self._uow as uow:
             # An in-flight confirmation might still commit after the hold expires.
-            hold, _, _ = self._lock_owned(uow, user_id, hold_id)
+            hold, _, _ = self._lock_owned(uow, user_id, hold_id, lock_seats=False)
             return hold
 
     def active(self, user_id: int, showtime_id: int) -> SeatHold | None:
@@ -73,13 +75,18 @@ class SeatHoldService:
                 uow.commit()
 
     @staticmethod
-    def _lock_owned(uow: UnitOfWork, user_id: int, hold_id: UUID) -> tuple[SeatHold, Showtime, datetime]:
-        # Locate the immutable showtime ID, then reread state after taking its lock.
+    def _lock_owned(uow: UnitOfWork, user_id: int, hold_id: UUID, *,
+                    lock_seats: bool = True) -> tuple[SeatHold, Showtime, datetime]:
         showtime_id = uow.seat_holds.owned_showtime(hold_id, user_id)
-        showtime = uow.showtimes.lock_by_id(showtime_id) if showtime_id is not None else None
-        hold = uow.seat_holds.get_owned(hold_id, user_id) if showtime is not None else None
-        if showtime is None or hold is None:
+        showtime = uow.showtimes.lock_by_id(showtime_id, shared=True) if showtime_id is not None else None
+        if showtime is None or showtime_id is None:
             raise SeatHoldNotFoundError("Không tìm thấy lượt giữ ghế")
+        uow.seat_holds.lock_owner(showtime_id, user_id)
+        hold = uow.seat_holds.get_owned(hold_id, user_id)
+        if hold is None:
+            raise SeatHoldNotFoundError("Không tìm thấy lượt giữ ghế")
+        if lock_seats and hold.status == "ACTIVE":
+            uow.seat_holds.lock_seats(showtime_id, hold.seat_ids)
         now = uow.seat_holds.now()
         return SeatHoldService._effective(hold, now), showtime, now
 

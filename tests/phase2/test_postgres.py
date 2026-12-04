@@ -412,7 +412,7 @@ def test_hold_expires_while_confirm_waits_for_showtime_lock(database, tmp_path):
                     while monotonic() < deadline:
                         waiting = observer.scalar(text(
                             "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
-                            "AND wait_event_type='Lock' AND query LIKE '%FROM showtimes%FOR UPDATE%'"))
+                            "AND wait_event_type='Lock' AND query LIKE '%FROM showtimes%FOR SHARE%'"))
                         if waiting:
                             break
                         sleep(.02)
@@ -422,3 +422,90 @@ def test_hold_expires_while_confirm_waits_for_showtime_lock(database, tmp_path):
             result = waiter.result()
         assert result.status_code == 409 and result.json()["code"] == "hold_expired"
     assert verify_bookings(engine, manifest["spec"]["bookings"])["new_bookings"] == 0
+
+
+def test_distinct_seats_same_showtime_commit_independently(database):
+    from threading import Event
+
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session
+
+    from app.application.services.seat_hold_service import SeatHoldService
+    from app.infrastructure.repositories.sqlalchemy_unit_of_work import SQLAlchemyUnitOfWork
+
+    _, _, _, engine, manifest = database
+    spec = DatasetSpec(**manifest["spec"])
+    showtime, first = allocation_pair(manifest["available"][0], spec)
+    second = next(allocation_pair(a, spec)[1] for a in manifest["available"][1:]
+                  if allocation_pair(a, spec)[0] == showtime)
+    ready, release = Event(), Event()
+
+    def checkout(user_id, seat_id, pause=False):
+        with Session(engine) as session:
+            uow = SQLAlchemyUnitOfWork(session)
+            if pause:
+                original_add = uow.seat_holds.add
+
+                def add(hold):
+                    original_add(hold)
+                    ready.set()
+                    assert release.wait(10)
+
+                uow.seat_holds.add = add
+            service = SeatHoldService(uow, hold_seconds=300, max_seats=8)
+            hold, _ = service.create(user_id, showtime, [seat_id])
+            return service.confirm(user_id, hold.hold_id)[0]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_booking = pool.submit(checkout, 1, first, True)
+        try:
+            assert ready.wait(5)
+            second_booking = pool.submit(checkout, 2, second).result(timeout=3)
+            assert second_booking.status == "CONFIRMED"
+            assert not first_booking.done()
+            with engine.connect() as admin, pytest.raises(OperationalError) as lock_error:
+                admin.execute(text("SELECT id FROM showtimes WHERE id=:id FOR UPDATE NOWAIT"), {"id": showtime})
+            assert lock_error.value.orig.sqlstate == "55P03"
+        finally:
+            release.set()
+        assert first_booking.result(timeout=5).status == "CONFIRMED"
+
+
+def test_concurrent_hold_groups_preserve_owner_and_group_invariants(database):
+    from sqlalchemy.orm import Session
+
+    from app.application.services.seat_hold_service import SeatHoldService
+    from app.core.exceptions import SeatHoldConflictError
+    from app.infrastructure.repositories.sqlalchemy_unit_of_work import SQLAlchemyUnitOfWork
+
+    _, _, _, engine, manifest = database
+    spec = DatasetSpec(**manifest["spec"])
+    showtime, _ = allocation_pair(manifest["available"][0], spec)
+    allocations = (allocation_pair(allocation, spec) for allocation in manifest["available"])
+    seats = [seat for candidate_showtime, seat in allocations if candidate_showtime == showtime]
+    first, common, last, *rest = seats
+    barrier = Barrier(2, timeout=5)
+
+    def create(user_id, group):
+        with Session(engine) as session:
+            service = SeatHoldService(SQLAlchemyUnitOfWork(session), hold_seconds=300, max_seats=8)
+            barrier.wait()
+            try:
+                return service.create(user_id, showtime, group)[0]
+            except SeatHoldConflictError as exc:
+                return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        one = pool.submit(create, 1, [first, common])
+        two = pool.submit(create, 2, [last, common])
+        results = [one.result(timeout=5), two.result(timeout=5)]
+        assert sum(isinstance(result, SeatHoldConflictError) for result in results) == 1
+
+        first_owner = pool.submit(create, 3, rest[:2])
+        second_owner = pool.submit(create, 3, rest[2:4])
+        results = [first_owner.result(timeout=5), second_owner.result(timeout=5)]
+        assert sum(isinstance(result, SeatHoldConflictError) for result in results) == 1
+
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM seat_holds")) == 2
+        assert conn.scalar(text("SELECT count(*) FROM seat_hold_items")) == 4

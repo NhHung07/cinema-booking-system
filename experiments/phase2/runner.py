@@ -22,7 +22,8 @@ from sqlalchemy import create_engine, text
 from experiments.phase2.collect import ResourceSampler, metric_delta
 from experiments.phase2.config import (
     BOOKING_CLIENT_TIMEOUT_SECONDS, BOOKING_USER_PERIOD_SECONDS, BOOKING_VARIANTS,
-    IDEMPOTENCY_PROFILES, KEYED_BOOKING_VARIANT,
+    IDEMPOTENCY_PROFILES, KEYED_BOOKING_VARIANT, SEAT_HOLD_PROFILES, SEAT_HOLD_SCENARIOS, SEAT_LOCKING_VARIANT,
+    SHOWTIME_LOCKING_VARIANT,
     PROFILES, RunSpec, build_matrix, variant_environment, variant_runtime,
 )
 from experiments.phase2.dataset import DatasetSpec, build_manifest, database_fingerprint, seed_database, verify_bookings
@@ -77,7 +78,7 @@ def check_redis(url: str) -> str:
 
 @contextmanager
 def api_server(url: str, variant: str, directory: Path, secret: str, namespace: str,
-               redis_url: str | None = None, *, trace_commits: bool = False):
+               redis_url: str | None = None, *, trace_commits: bool = False, api_root: Path = ROOT):
     processes = Processes()
     directory.mkdir(parents=True, exist_ok=True)
     try:
@@ -103,23 +104,24 @@ def api_server(url: str, variant: str, directory: Path, secret: str, namespace: 
         host = f"http://127.0.0.1:{port}"
         process = processes.start([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
                                    "--port", str(port), "--workers", str(workers), "--no-access-log"],
-                                  directory / "api.log", env)
+                                  directory / "api.log", env, cwd=api_root)
         wait_ready(host, process)
         yield host, {"api": process.pid, "redis": redis_pid}
     finally:
         processes.close()
 
 
-def source_fingerprints() -> dict:
-    return {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files()}
+def source_fingerprints(root: Path = ROOT) -> dict:
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files(root)}
 
 
-def capture_source(directory: Path) -> dict:
-    fingerprints = source_fingerprints()
+def capture_source(directory: Path, root: Path = ROOT) -> dict:
+    directory.mkdir(parents=True, exist_ok=True)
+    fingerprints = source_fingerprints(root)
     write_json(directory / "source-manifest.json", fingerprints)
     with tarfile.open(directory / "source.tar.gz", "w:gz") as archive:
-        for path in source_files():
-            archive.add(path, arcname=str(path.relative_to(ROOT)), recursive=False)
+        for path in source_files(root):
+            archive.add(path, arcname=str(path.relative_to(root)), recursive=False)
     return fingerprints
 
 
@@ -135,7 +137,7 @@ def prime(host: str, manifest: dict):
 
 def run_one(admin: DatabaseAdmin, snapshot: str, manifest: dict, fingerprint: dict,
             spec: RunSpec, directory: Path, redis_url: str | None, postgres_pid: int | None,
-            *, trace_commits: bool = False) -> dict:
+            *, trace_commits: bool = False, api_root: Path = ROOT) -> dict:
     directory.mkdir()
     write_json(directory / "spec.json", spec.to_dict())
     write_json(directory / "state.json", {"status": "running", "started_at": datetime.now(timezone.utc).isoformat()})
@@ -151,7 +153,7 @@ def run_one(admin: DatabaseAdmin, snapshot: str, manifest: dict, fingerprint: di
         engine.dispose()
         secret = secrets.token_hex(32)
         with api_server(url, spec.variant, directory, secret, f"{admin.owner}_{directory.name}", redis_url,
-                        trace_commits=trace_commits) as (host, roots):
+                        trace_commits=trace_commits, api_root=api_root) as (host, roots):
             if spec.scenario in {"R1", "R4"}:
                 prime(host, manifest)
             result.update(_measure(host, roots, postgres_pid, url, spec, directory, processes, secret))
@@ -166,6 +168,14 @@ def run_one(admin: DatabaseAdmin, snapshot: str, manifest: dict, fingerprint: di
                 directory / "booking-commit-trace", result["measurement_start_monotonic"],
                 result["measurement_end_monotonic"], integrity["new_bookings"]))
             integrity["valid"] = integrity["valid"] and result["commit_trace_valid"]
+        if spec.scenario in SEAT_HOLD_SCENARIOS:
+            timing = result["server_metrics"]["booking_timing"]
+            integrity["hold_lock_metrics_present"] = all(
+                timing.get(f"seat_hold_{stage}_lock:ok", {}).get("count", 0) > 0
+                for stage in ("create", "confirm")
+            )
+            integrity["valid"] = integrity["valid"] and integrity["hold_lock_metrics_present"]
+        if trace_commits and spec.scenario not in SEAT_HOLD_SCENARIOS:
             with engine.connect() as conn:
                 count, pending, size = conn.execute(text(
                     "SELECT count(*), count(*) FILTER (WHERE booking_id IS NULL), "
@@ -245,12 +255,24 @@ def finalize_experiment(admin, output: Path, metadata: dict, rows: list[dict]) -
 
 
 def execute(args) -> int:
-    if args.validation_only and args.profile not in {"smoke", "booking-smoke", "booking-diagnostic", "idempotency-smoke"}:
+    if args.validation_only and args.profile not in {"smoke", "booking-smoke", "booking-diagnostic",
+                                                    "idempotency-smoke", "seat-hold-smoke"}:
         raise ValueError("Validation mode is restricted to smoke and booking diagnostics")
     if (args.small_data or args.limit_runs) and not args.validation_only:
         raise ValueError("Reduced runs/data require explicit --validation-only")
     if args.limit_runs is not None and args.limit_runs < 1:
         raise ValueError("--limit-runs must be positive")
+    baseline_root = getattr(args, "seat_hold_baseline_source", None)
+    if (args.profile in SEAT_HOLD_PROFILES) != (baseline_root is not None):
+        raise ValueError("Pass --seat-hold-baseline-source for seat hold profiles")
+    if baseline_root is not None:
+        baseline_root = baseline_root.resolve(strict=True)
+        paths = ("app/application/services/seat_hold_service.py", "experiments/phase2/requirements.lock.txt")
+        baseline_service, baseline_requirements = [(baseline_root / path).read_bytes() for path in paths]
+        if baseline_service == (ROOT / paths[0]).read_bytes():
+            raise ValueError("Baseline and candidate must have different seat hold services")
+        if baseline_requirements != (ROOT / paths[1]).read_bytes():
+            raise ValueError("Baseline and candidate must use the same dependency lock")
     external = os.environ.get("PHASE2_ADMIN_URL")
     redis_url = os.environ.get("PHASE2_REDIS_URL")
     if (external or redis_url) and not args.validation_only:
@@ -263,6 +285,7 @@ def execute(args) -> int:
     output.mkdir(parents=True, exist_ok=False)
     write_json(output / "environment.json", environment)
     source = capture_source(output)
+    baseline_source = capture_source(output / "seat-hold-baseline-source", baseline_root) if baseline_root else None
     (output / "requirements.freeze.txt").write_text("\n".join(environment["packages"]) + "\n")
     if hasattr(os, "sched_setaffinity"):
         os.sched_setaffinity(0, environment["cpu_affinity"][:4])
@@ -274,6 +297,9 @@ def execute(args) -> int:
                 "session_id": secrets.token_hex(16), "matrix": [r.to_dict() for r in runs],
                 "dataset": "reduced-validation" if args.small_data else "standard",
                 "started_at": datetime.now(timezone.utc).isoformat()}
+    if baseline_source is not None:
+        metadata["api_source_by_variant"] = {SHOWTIME_LOCKING_VARIANT: "seat-hold-baseline-source/source-manifest.json",
+                                             SEAT_LOCKING_VARIANT: "source-manifest.json"}
     if any(spec.variant in BOOKING_VARIANTS for spec in runs):
         metadata["load_protocol"] = {"user_period_seconds": BOOKING_USER_PERIOD_SECONDS,
                                      "connection_timeout_seconds": BOOKING_CLIENT_TIMEOUT_SECONDS,
@@ -319,11 +345,13 @@ def execute(args) -> int:
                     or current["cpu_quota"] != environment["cpu_quota"]
                     or current["cpu_model"] != environment["cpu_model"]
                     or current["cpu_affinity"] != environment["cpu_affinity"][:4]
-                    or source_fingerprints() != source):
+                    or source_fingerprints() != source
+                    or (baseline_root is not None and source_fingerprints(baseline_root) != baseline_source)):
                     raise RuntimeError("Experiment environment changed")
                 print(f"[{index}/{len(runs)}] {spec.variant} {spec.scenario} users={spec.users} repeat={spec.repeat}", flush=True)
                 row = run_one(admin, snapshot, manifest, fingerprint, spec, output / f"{index:03}", redis_url,
-                              postgres_pid, trace_commits=args.profile in IDEMPOTENCY_PROFILES)
+                              postgres_pid, trace_commits=args.profile in (*IDEMPOTENCY_PROFILES, *SEAT_HOLD_PROFILES),
+                              api_root=baseline_root if baseline_root and spec.variant == SHOWTIME_LOCKING_VARIANT else ROOT)
                 rows.append(row)
                 write_json(output / "summary.json", experiment_summary(metadata, rows))
                 if row.get("infrastructure_error") or row.get("cleanup_errors"):
@@ -351,6 +379,8 @@ def main():
     parser.add_argument("--validation-only", action="store_true")
     parser.add_argument("--small-data", action="store_true")
     parser.add_argument("--limit-runs", type=int)
+    parser.add_argument("--seat-hold-baseline-source", type=Path,
+                        help="Extracted benchmark-instrumented PR #4 source")
     parser.add_argument("--without-split-auth", action="store_true",
                         help="Compare D0 and admission-only in the booking smoke or follow-up")
     args = parser.parse_args()

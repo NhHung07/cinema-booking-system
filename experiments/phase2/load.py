@@ -12,6 +12,7 @@ import random
 import requests
 from socket import timeout as SocketTimeout
 from time import perf_counter
+from uuid import UUID
 
 import gevent
 from gevent.event import Event
@@ -21,8 +22,8 @@ from locust import FastHttpUser, task, constant, constant_pacing
 from locust.env import Environment
 
 from experiments.phase2.config import BOOKING_CLIENT_TIMEOUT_SECONDS, BOOKING_USER_PERIOD_SECONDS, BOOKING_VARIANTS, RunSpec, SEED
-from experiments.phase2.config import KEYED_BOOKING_VARIANT
-from experiments.phase2.dataset import DatasetSpec, allocation_pair
+from experiments.phase2.config import KEYED_BOOKING_VARIANT, SEAT_HOLD_SCENARIOS
+from experiments.phase2.dataset import DatasetSpec, allocation_pair, seat_hold_waves
 from experiments.phase2.environment import write_json
 from experiments.phase2.results import RequestLedger, booking_overloaded, classify_wave, summarize_waves
 
@@ -39,16 +40,22 @@ class LoadState:
         self.acknowledged = 0
         self.errors = []
         self.wave_number, self.waves = 0, []
-        self.wave = self.new_wave() if spec.scenario == "R3" else None
+        self.hold_waves = seat_hold_waves(manifest, spec.scenario, spec.users) if spec.scenario in SEAT_HOLD_SCENARIOS else None
+        self.use_waves = self.hold_waves is not None or spec.scenario == "R3"
+        self.wave = self.new_wave() if self.use_waves else None
 
     def new_wave(self):
-        if self.wave_number >= len(self.manifest["available"]):
+        if self.hold_waves is not None:
+            allocation = next(self.hold_waves, None)
+        else:
+            available = self.manifest["available"]
+            allocation = available[self.wave_number] if self.wave_number < len(available) else None
+        if allocation is None:
             self.errors.append("allocation_exhausted")
             return None
-        allocation = self.manifest["available"][self.wave_number]
         self.wave_number += 1
         return {"allocation": allocation, "remaining": self.spec.users,
-                "statuses": Counter(), "done": Event(), "started": None}
+                "statuses": Counter(), "holds_created": 0, "done": Event(), "started": None}
 
     def finish_wave(self, wave, status):
         with self.lock:
@@ -56,13 +63,18 @@ class LoadState:
             wave["remaining"] -= 1
             if wave["remaining"] == 0:
                 now = perf_counter()
-                outcome = classify_wave(wave["statuses"], self.spec.users)
-                if outcome == "multiple_winners":
-                    self.errors.append("multiple_successes_for_one_seat")
-                if outcome == "no_winner" and wave["statuses"][409]:
-                    self.errors.append("conflict_wave_without_winner")
-                self.waves.append({"allocation": wave["allocation"], "statuses": dict(wave["statuses"]),
-                                   "outcome": outcome, "started": wave["started"], "finished": now})
+                if self.spec.scenario in {"R3", "H2"}:
+                    outcome = classify_wave(wave["statuses"], self.spec.users)
+                    if outcome == "multiple_winners":
+                        self.errors.append("multiple_successes_for_one_seat")
+                    if wave["holds_created"] > 1:
+                        self.errors.append("multiple_holds_for_one_seat")
+                    if outcome == "no_winner" and wave["statuses"][409]:
+                        self.errors.append("conflict_wave_without_winner")
+                    self.waves.append({"allocation": wave["allocation"], "statuses": dict(wave["statuses"]),
+                                       "outcome": outcome, "started": wave["started"], "finished": now})
+                elif wave["statuses"][409]:
+                    self.errors.append("unexpected_conflict_for_distinct_seats")
                 self.wave = self.new_wave() if self.accepting else None
                 wave["done"].set()
 
@@ -84,6 +96,7 @@ class CinemaUser(FastHttpUser):
         started = perf_counter()
         self.state.inflight += 1
         status, overloaded, timed_out = 0, False, False
+        hold_id = None
         try:
             with self.client.request(method, path, name=kind, catch_response=True, **kwargs) as response:
                 status = response.status_code or 0
@@ -93,7 +106,7 @@ class CinemaUser(FastHttpUser):
                         overloaded = booking_overloaded(kind, status, response.json())
                     except ValueError:
                         pass
-                if status == expected or (kind == "conflict" and status in {201, 409}):
+                if status == expected or (kind in {"conflict", "hold_conflict"} and status == 409):
                     response.success()
                 else:
                     response.failure("booking_overloaded" if overloaded else f"unexpected_status_{status}")
@@ -101,18 +114,31 @@ class CinemaUser(FastHttpUser):
                     if response.headers.get("Idempotency-Replayed") and self.state.spec.variant == KEYED_BOOKING_VARIANT:
                         self.state.errors.append("unexpected_replay_for_unique_operation")
                     try:
-                        if not isinstance(response.json().get("id"), int):
+                        body = response.json()
+                        if kind in {"hold", "hold_conflict"}:
+                            hold_id = str(UUID(body["hold_id"]))
+                            if body.get("status") != "ACTIVE":
+                                self.state.errors.append("invalid_hold_status")
+                        elif not isinstance(body.get("booking_id" if kind == "confirm" else "id"), int):
                             self.state.errors.append("invalid_booking_response")
-                    except (ValueError, AttributeError):
+                    except (ValueError, AttributeError, KeyError, TypeError):
                         self.state.errors.append("invalid_booking_response")
+                elif status == 409 and kind == "hold_conflict":
+                    try:
+                        if response.json().get("code") != "seats_unavailable":
+                            self.state.errors.append("unexpected_hold_conflict_reason")
+                    except (ValueError, AttributeError):
+                        self.state.errors.append("unexpected_hold_conflict_reason")
         finally:
             finished = perf_counter()
             self.state.inflight -= 1
             self.state.all_statuses[status] += 1
-            self.state.acknowledged += method == "POST" and status == 201
+            self.state.acknowledged += kind in {"write", "conflict", "confirm"} and status == 201
             if self.state.ledger:
                 self.state.ledger.record(kind, started, finished, status, (finished - started) * 1000,
                                          expected, overloaded=overloaded, timed_out=timed_out)
+        if kind in {"hold", "hold_conflict"}:
+            return status, hold_id
         return "booking_overloaded" if overloaded else status
 
     def read_catalog(self):
@@ -148,16 +174,31 @@ class CinemaUser(FastHttpUser):
                                  json={"showtime_id": showtime, "seat_ids": [seat]},
                                  headers=headers)
 
+    def checkout(self, wave):
+        conflict = self.state.spec.scenario == "H2"
+        allocation = wave["allocation"][0 if conflict else self.index]
+        showtime, seat = allocation_pair(allocation, self.state.dataset)
+        headers = {"Authorization": "Bearer " + self.token}
+        status, hold_id = self.send_request("POST", "/seat-holds", "hold_conflict" if conflict else "hold", 201,
+                                            json={"showtime_id": showtime, "seat_ids": [seat]}, headers=headers)
+        if hold_id is None:
+            return 0 if status == 201 else status
+        wave["holds_created"] += 1
+        status = self.send_request("POST", f"/seat-holds/{hold_id}/confirm", "confirm", 201, headers=headers)
+        # Only a hold rejected because a competing user won should count as an expected conflict.
+        return "confirm_conflict" if status == 409 else status
+
     @task
     def request(self):
-        if self.state.spec.scenario == "R3":
+        if self.state.use_waves:
             wave = self.state.wave
             if wave is None:
                 gevent.sleep(.01)
                 return
             if wave["started"] is None:
                 wave["started"] = perf_counter()
-            status = self.book(wave["allocation"], "conflict")
+            status = (self.checkout(wave) if self.state.hold_waves is not None
+                      else self.book(wave["allocation"], "conflict"))
             self.state.finish_wave(wave, status)
             wave["done"].wait()
         elif not self.state.accepting:
@@ -203,7 +244,7 @@ def execute(spec: RunSpec, manifest: dict, host: str) -> dict:
         before.raise_for_status()
         started = perf_counter()
         state.ledger = RequestLedger(started, started + spec.duration)
-        if spec.scenario == "R3":
+        if state.use_waves:
             state.wave = state.new_wave()
         state.accepting = True
         environment.stats.reset_all()

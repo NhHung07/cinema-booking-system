@@ -1,3 +1,4 @@
+from collections import defaultdict, deque
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 import hashlib
@@ -42,6 +43,36 @@ def allocation_pair(allocation: int, spec: DatasetSpec) -> tuple[int, int]:
     if not 0 <= show_index < spec.showtimes:
         raise ValueError("Allocation outside dataset")
     return show_index + 1, (show_index % spec.rooms) * spec.seats_per_room + local_seat + 1
+
+
+def seat_hold_waves(manifest: dict, scenario: str, users: int):
+    """Allocate fresh seats for each synchronized wave of hold requests."""
+    if scenario == "H2":
+        yield from ((allocation,) for allocation in manifest["available"])
+        return
+
+    seats_per_room = manifest["spec"]["seats_per_room"]
+    by_showtime = defaultdict(list)
+    for allocation in manifest["available"]:
+        by_showtime[allocation // seats_per_room].append(allocation)
+    if scenario == "H1":
+        for seats in by_showtime.values():
+            for offset in range(0, len(seats) - users + 1, users):
+                yield tuple(seats[offset:offset + users])
+    elif scenario == "H3":
+        pools = deque(by_showtime.values())
+        while len(pools) >= users:
+            wave = []
+            remaining = []
+            for _ in range(users):
+                seats = pools.popleft()
+                wave.append(seats.pop())
+                if seats:
+                    remaining.append(seats)
+            pools.extend(remaining)
+            yield tuple(wave)
+    else:
+        raise ValueError(f"Unknown seat hold scenario: {scenario}")
 
 
 def _bulk(session: Session, model, rows) -> None:

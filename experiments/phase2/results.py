@@ -66,17 +66,17 @@ class RequestLedger:
             return
         self.requests += 1
         # R3 accepts one 201 and the remaining 409; correctness is checked per wave.
-        good = status == expected or (kind == "conflict" and status in {201, 409})
+        good = status == expected or (kind in {"conflict", "hold_conflict"} and status == 409)
         self.failures += not good and not overloaded
         self.booking_rejections += overloaded
-        self.booking_responses += kind in {"write", "conflict"} and status == 201
+        self.booking_responses += kind in {"write", "conflict", "confirm"} and status == 201
         self.statuses[status] += 1
         self.client_timeouts += timed_out
         group = f"{kind}:{status}" + (":booking_overloaded" if overloaded else "")
         self.histograms[group][round(elapsed_ms, 1)] += 1
         if finished < self.end:
             self.completed += 1
-            self.bookings += kind in {"write", "conflict"} and status == 201
+            self.bookings += kind in {"write", "conflict", "confirm"} and status == 201
 
     def summary(self) -> dict:
         duration = self.end - self.start
@@ -92,6 +92,8 @@ class RequestLedger:
                 "failure_including_rejections_ratio": (self.failures + self.booking_rejections) / self.requests if self.requests else None,
                 "successful_booking_ratio": self.booking_responses / self.requests if self.requests else None,
                 "client_timeouts": self.client_timeouts, "no_http_response": self.statuses[0],
+                "http_5xx": sum(count for status, count in self.statuses.items() if 500 <= status < 600),
+                "http_409": self.statuses[409],
                 "http_500": self.statuses[500],
                 "other_503": self.statuses[503] - self.booking_rejections,
                 "groups": groups}
@@ -108,6 +110,7 @@ def aggregate_runs(rows: list[dict], expected: int, expected_matrix: list[dict] 
         for metric in ["completed_rps", "successful_booking_rps", "committed_booking_rps", "unexpected_failure_ratio",
                        "booking_rejection_ratio", "failure_including_rejections_ratio",
                        "successful_booking_ratio", "no_http_response", "client_timeouts", "http_500", "other_503",
+                       "http_5xx", "http_409",
                        "winning_waves_per_second", "no_winner_wave_ratio", "unexpected_waves"]:
             values = [r[metric] for r in runs if r.get(metric) is not None]
             if values:
@@ -141,4 +144,8 @@ def experiment_summary(metadata: dict, rows: list[dict]) -> dict:
                    and matrix == followup_expected)
     summary["idempotency_cost_complete"] = (complete and canonical and profile == "idempotency-cost"
                                             and matrix == [r.to_dict() for r in build_matrix(profile)])
+    summary["seat_hold_baseline_complete"] = (complete and canonical and profile == "seat-hold-baseline"
+                                              and matrix == [r.to_dict() for r in build_matrix(profile)])
+    summary["seat_hold_comparison_complete"] = (complete and canonical and profile == "seat-hold-compare"
+                                                and matrix == [r.to_dict() for r in build_matrix(profile)])
     return summary

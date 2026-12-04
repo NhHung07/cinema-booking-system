@@ -33,6 +33,7 @@ class SQLAlchemyBookingRepository(BookingRepository):
         model = self._session.scalar(
             select(BookingModel)
             .options(selectinload(BookingModel.booking_seats))
+            .execution_options(populate_existing=True)
             .where(BookingModel.id == booking_id)
         )
         return to_booking(model) if model else None

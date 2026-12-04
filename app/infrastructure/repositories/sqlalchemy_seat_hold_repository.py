@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import func, literal, select, union_all, update
+from sqlalchemy import func, literal, select, text, union_all, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.domain.entities.seat_hold import HoldStatus, SeatHold
@@ -13,6 +13,25 @@ from app.infrastructure.database.models.seat_hold import SeatHoldItemModel, Seat
 class SQLAlchemySeatHoldRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    def lock_owner(self, showtime_id: int, user_id: int) -> None:
+        if self._session.get_bind().dialect.name == "postgresql":
+            # PostgreSQL's two-integer keys are separate from the bigint seat keys.
+            self._session.execute(text(
+                "SELECT pg_advisory_xact_lock(CAST(:showtime AS integer), CAST(:owner AS integer))"
+            ).execution_options(cinema_seat_hold_lock=True), {"showtime": showtime_id, "owner": user_id})
+
+    def lock_seats(self, showtime_id: int, seat_ids: list[int]) -> None:
+        if self._session.get_bind().dialect.name != "postgresql":
+            return
+        # Only IDs representable by the PostgreSQL seat column can name a lock.
+        # Selection validation rejects out-of-range IDs through the usual API error path.
+        keys = [(showtime_id << 32) | seat_id for seat_id in seat_ids if 0 < seat_id < (1 << 31)]
+        if keys:
+            self._session.execute(text(
+                "SELECT pg_advisory_xact_lock(seat_key) "
+                "FROM unnest(CAST(:keys AS bigint[])) AS seats(seat_key) ORDER BY seat_key"
+            ).execution_options(cinema_seat_hold_lock=True), {"keys": keys})
 
     def now(self) -> datetime:
         if self._session.get_bind().dialect.name == "postgresql":

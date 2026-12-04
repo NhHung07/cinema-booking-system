@@ -4,13 +4,18 @@ import random
 SEED = 20261025
 VARIANTS = {"A": (1, False), "B": (1, True), "C": (2, False), "D": (2, True)}
 KEYED_BOOKING_VARIANT = "D-keyed"
+SHOWTIME_LOCKING_VARIANT = "D-showtime"
+SEAT_LOCKING_VARIANT = "D-seat"
 BOOKING_VARIANTS = {"D0": (False, 0), "D1": (True, 0), "D2": (True, 4), "D-limit": (False, 4),
-                    KEYED_BOOKING_VARIANT: (False, 0)}
+                    KEYED_BOOKING_VARIANT: (False, 0), SHOWTIME_LOCKING_VARIANT: (True, 0), SEAT_LOCKING_VARIANT: (True, 0)}
 BOOKING_USER_PERIOD_SECONDS = 0.1
 BOOKING_CLIENT_TIMEOUT_SECONDS = 5.0
 SCENARIOS = ("R1", "R2", "R3", "R4")
 IDEMPOTENCY_PROFILES = ("idempotency-smoke", "idempotency-cost")
-PROFILES = ("smoke", "full", "booking-diagnostic", "booking-smoke", "booking-followup", *IDEMPOTENCY_PROFILES)
+SEAT_HOLD_SCENARIOS = ("H1", "H2", "H3")
+SEAT_HOLD_PROFILES = ("seat-hold-smoke", "seat-hold-baseline", "seat-hold-compare")
+PROFILES = ("smoke", "full", "booking-diagnostic", "booking-smoke", "booking-followup",
+            *IDEMPOTENCY_PROFILES, *SEAT_HOLD_PROFILES)
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,12 @@ def build_matrix(profile: str, *, include_split_auth: bool = True) -> list[RunSp
         names = ("D0", KEYED_BOOKING_VARIANT)
         loads = [10] if smoke else [50, 100]
         scenarios = ("R2",)
+    if profile in SEAT_HOLD_PROFILES:
+        smoke = profile == "seat-hold-smoke"
+        names = ((SHOWTIME_LOCKING_VARIANT,) if profile == "seat-hold-baseline"
+                 else (SHOWTIME_LOCKING_VARIANT, SEAT_LOCKING_VARIANT))
+        loads = [10] if smoke else [10, 50, 100]
+        scenarios = SEAT_HOLD_SCENARIOS
     rng = random.Random(SEED)
     runs = []
     for scenario in scenarios:

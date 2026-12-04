@@ -7,6 +7,7 @@ from app.api.dependencies import get_booking_user_id, get_seat_hold_service
 from app.application.schemas.booking import BookingCreateRequest
 from app.application.schemas.seat_hold import SeatHoldResponse
 from app.application.services.seat_hold_service import SeatHoldService
+from app.infrastructure.observability import record_booking_commit
 
 router = APIRouter(prefix="/seat-holds", tags=["Seat holds"])
 BookingUser = Annotated[int, Depends(get_booking_user_id)]
@@ -38,7 +39,9 @@ def read_hold(hold_id: UUID, user_id: BookingUser, service: HoldService) -> Seat
 def confirm_hold(hold_id: UUID, response: Response, user_id: BookingUser,
                  service: HoldService) -> SeatHoldResponse:
     hold, created = service.confirm(user_id, hold_id)
-    if not created:
+    if created:
+        record_booking_commit()
+    else:
         response.status_code = 200
     return SeatHoldResponse.model_validate(hold)
 
