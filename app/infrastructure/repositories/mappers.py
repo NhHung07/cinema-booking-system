@@ -2,6 +2,7 @@ from app.domain.entities import Booking, BookingStatus, Movie, Seat, Showtime, U
 from app.infrastructure.database.models import BookingModel, MovieModel, SeatModel, ShowtimeModel, UserModel
 
 
+# Chuyển ORM model sang entity để tầng nghiệp vụ không phụ thuộc SQLAlchemy.
 def to_user(model: UserModel) -> User:
     return User(
         id=model.id,

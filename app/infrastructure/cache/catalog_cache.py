@@ -53,6 +53,7 @@ class RedisCatalogCache:
             CACHE_OPERATIONS.labels("error").inc()
             return None
 
+        # Dữ liệu cache sai định dạng được coi là bỏ lỡ để có thể đọc lại từ cơ sở dữ liệu.
         try:
             result = adapter.validate_json(data) if data is not None else None
             CACHE_OPERATIONS.labels("hit" if result is not None else "miss").inc()

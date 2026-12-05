@@ -45,7 +45,7 @@ BOOKING_IN_FLIGHT = Gauge("cinema_booking_in_flight", "Admitted booking requests
 
 
 def record_booking_commit() -> None:
-    """Record successful commits before the HTTP response in controlled benchmarks."""
+    """Ghi thời điểm commit thành công trước phản hồi HTTP trong phép đo có kiểm soát."""
     trace = os.environ.get("BOOKING_COMMIT_TRACE_DIR")
     if not trace:
         return
@@ -54,8 +54,8 @@ def record_booking_commit() -> None:
         with (Path(trace) / f"{os.getpid()}.log").open("ab", buffering=0) as stream:
             stream.write(f"{stamp}\n".encode("ascii"))
     except OSError:
-        # The runner rejects a trace that does not match the count of committed rows.
-        # Reporting failure here would turn a successful transaction into an HTTP error.
+        # Runner sẽ từ chối vết đo không khớp số bản ghi đã commit.
+        # Không biến giao dịch thành công thành lỗi HTTP chỉ vì ghi vết thất bại.
         pass
 
 
@@ -88,7 +88,7 @@ def booking_stage(stage: str):
 
 class BookingMeasuredPool(QueuePool):
     def connect(self):
-        # Pool.connect is called only when an ORM session really needs a connection.
+        # Pool.connect chỉ được gọi khi phiên ORM thực sự cần kết nối.
         with booking_stage("acquire"):
             return super().connect()
 
@@ -171,6 +171,7 @@ class MetricsMiddleware:
             POOL_TIMEOUTS.inc()
             raise
         finally:
+            # Khôi phục ngữ cảnh để số liệu không rò rỉ sang yêu cầu khác.
             booking_scope.reset(token)
             seat_hold_lock_times.reset(lock_token)
             if lock_times:

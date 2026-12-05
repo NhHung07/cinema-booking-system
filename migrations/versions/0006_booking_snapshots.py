@@ -1,4 +1,4 @@
-"""Add booking seat/amount snapshots and widen movies.poster_url to 2048 chars."""
+"""Thêm bản chụp ghế, số tiền và tăng độ dài movies.poster_url lên 2048 ký tự."""
 
 from collections.abc import Sequence
 

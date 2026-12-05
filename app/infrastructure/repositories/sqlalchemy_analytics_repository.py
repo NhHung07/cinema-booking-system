@@ -27,6 +27,7 @@ from app.infrastructure.database.models import (
 from app.infrastructure.repositories.mappers import to_seat
 
 
+# Giữ biểu thức giá SQL nhất quán với quy tắc phân loại ghế ở tầng nghiệp vụ.
 def _seat_price_expr():
     return case(
         (
@@ -87,6 +88,7 @@ class SQLAlchemyAnalyticsRepository(AnalyticsRepository):
         start_cutoff: datetime | None,
         end_cutoff: datetime | None,
     ) -> list[RoomOccupancyAggregate]:
+        # Lấy sức chứa từng phòng riêng để vẫn hiển thị phòng chưa có suất hoặc vé.
         seat_rows = self._session.execute(
             select(SeatModel.room_name, func.count(SeatModel.id))
             .group_by(SeatModel.room_name)
@@ -215,6 +217,7 @@ class SQLAlchemyAnalyticsRepository(AnalyticsRepository):
             .limit(limit)
         ).all()
 
+        # Tải ghế theo lô để tránh truy vấn riêng cho từng đơn đặt vé.
         seat_ids = {bs.seat_id for b in recent_models for bs in b.booking_seats}
         seats_by_id: dict[int, SeatModel] = {}
         if seat_ids:
@@ -229,6 +232,7 @@ class SQLAlchemyAnalyticsRepository(AnalyticsRepository):
                 resolved_seats = [to_seat(seats_by_id[bs.seat_id]) for bs in b.booking_seats if bs.seat_id in seats_by_id]
                 labels, seats_count, total_amount = calculate_seats_snapshot(resolved_seats)
             else:
+                # Ghế của đơn đã hủy có thể đã được giải phóng; dùng bản chụp còn lưu.
                 labels = list(b.seat_labels_snapshot) if b.seat_labels_snapshot is not None else []
                 seats_count = int(b.seats_count_snapshot if b.seats_count_snapshot is not None else len(labels))
                 total_amount = int(b.total_amount_snapshot or 0)

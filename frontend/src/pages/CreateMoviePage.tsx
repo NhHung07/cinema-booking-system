@@ -44,7 +44,7 @@ export function CreateMoviePage() {
     const tmr = new Date();
     tmr.setDate(tmr.getDate() + 1);
     tmr.setHours(19, 0, 0, 0);
-    // Format YYYY-MM-DDTHH:mm
+    // Định dạng ngày giờ YYYY-MM-DDTHH:mm
     const pad = (n: number) => String(n).padStart(2, "0");
     return `${tmr.getFullYear()}-${pad(tmr.getMonth() + 1)}-${pad(tmr.getDate())}T${pad(tmr.getHours())}:${pad(tmr.getMinutes())}`;
   });
@@ -61,7 +61,7 @@ export function CreateMoviePage() {
         }
       })
       .catch(() => {
-        // Admin still sees error if showtime submission fails without rooms.
+        // Quản trị viên vẫn thấy lỗi nếu tạo suất chiếu thất bại khi chưa có phòng.
       });
   }, []);
 

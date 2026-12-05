@@ -119,7 +119,7 @@ def main() -> None:
                     movie_index = (day_offset * len(slot_times) + slot_index) * len(rooms) + room_index
                     add_demo_showtime(showtimes, demo_movies[movie_index % len(demo_movies)], room, st_utc)
 
-        # Seed demo users (idempotent)
+        # Tạo người dùng mẫu; chạy lại không tạo bản ghi trùng.
         demo_users = [
             ("admin@cinema.com", "admin123", "Quản Trị Viên", "admin"),
             ("demo@gmail.com", "password123", "Người Dùng Thử Nghiệm", "user"),
@@ -142,9 +142,9 @@ def main() -> None:
                 session.flush()
             user_map[email] = user
 
-        # Seed past showtimes & realistic bookings across the last 7 days (idempotent)
+        # Tạo suất chiếu và đơn mẫu trong 7 ngày gần nhất; có thể chạy lại an toàn.
         past_showtime_specs = [
-            # (days_ago, hour, minute, movie_title, room_name, [(user_email, [seat_row_num]), ...])
+            # (số ngày trước, giờ, phút, tên phim, phòng, [(email, [ghế]), ...])
             (
                 6, 14, 0, "Interstellar", "ROOM_1",
                 [("demo@gmail.com", [("A", 1), ("A", 2)]), ("nguyenvana@gmail.com", [("B", 3)])]

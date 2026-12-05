@@ -199,7 +199,7 @@ def run_one(admin: DatabaseAdmin, snapshot: str, manifest: dict, fingerprint: di
             actions.append(("engine", engine.dispose))
         if database is not None:
             actions.append(("database", lambda: admin.drop(database)))
-        # Persist first: cleanup can fail independently (including a database outage).
+        # Lưu kết quả trước vì bước dọn dẹp có thể thất bại độc lập, kể cả khi mất cơ sở dữ liệu.
         write_json(directory / "result.json", result)
         for name, action in actions:
             try:
@@ -228,7 +228,7 @@ def _measure(host, roots, postgres_pid, url, spec, directory, processes, secret)
         sampler.stop()
     result = json.loads((directory / "load.json").read_text())
     result["server_metrics"] = metric_delta(result.pop("metrics_before"), result.pop("metrics_after"))
-    # Keep raw metrics evidence independently of summary calculations.
+    # Giữ số liệu gốc độc lập với các phép tính tổng hợp.
     raw = json.loads((directory / "load.json").read_text())
     (directory / "metrics-before.txt").write_text(raw["metrics_before"])
     (directory / "metrics-after.txt").write_text(raw["metrics_after"])

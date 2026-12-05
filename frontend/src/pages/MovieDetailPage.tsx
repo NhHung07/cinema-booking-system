@@ -247,7 +247,7 @@ export function MovieDetailPage() {
         }
       })
       .catch(() => {
-        // Keep current selection; backend still validates room on submit.
+        // Giữ lựa chọn hiện tại; backend vẫn kiểm tra phòng khi gửi.
       });
   }, [isAdmin]);
 
@@ -279,7 +279,7 @@ export function MovieDetailPage() {
         const day = String(d.getDate()).padStart(2, "0");
         dateKey = `${y}-${m}-${day}`;
       } catch {
-        // fallback
+        // Dùng giá trị dự phòng khi không phân tích được ngày.
       }
       const list = map.get(dateKey) ?? [];
       list.push(st);

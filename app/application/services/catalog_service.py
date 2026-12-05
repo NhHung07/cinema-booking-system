@@ -39,6 +39,7 @@ class CatalogService:
     def _validate_duration_increase(cls, uow: UnitOfWork, movie_id: int, duration_minutes: int) -> None:
         now = utc_datetime(uow.seat_holds.now())
         duration = timedelta(minutes=duration_minutes)
+        # Tăng thời lượng phim có thể làm các suất hiện tại hoặc tương lai bị chồng lấn.
         affected_rooms = {
             showtime.room_name for showtime in uow.showtimes.list(movie_id=movie_id)
             if utc_datetime(showtime.start_time) + duration > now
@@ -111,6 +112,7 @@ class CatalogService:
         normalized_room = room_name.strip()
         start_utc = utc_datetime(start_time)
         with self._unit_of_work as uow:
+            # Tuần tự hóa thay đổi lịch trước khi kiểm tra và ghi dữ liệu.
             uow.showtimes.lock_schedule()
             movie = uow.movies.get_by_id(movie_id)
             if movie is None:
@@ -145,6 +147,7 @@ class CatalogService:
         poster_url: str | None = None,
     ) -> Movie:
         with self._unit_of_work as uow:
+            # Tuần tự hóa thay đổi lịch trước khi kiểm tra và ghi dữ liệu.
             uow.showtimes.lock_schedule()
             movie = uow.movies.get_by_id(movie_id)
             if movie is None:
@@ -170,6 +173,7 @@ class CatalogService:
 
     def delete_movie(self, movie_id: int) -> None:
         with self._unit_of_work as uow:
+            # Tuần tự hóa thay đổi lịch trước khi kiểm tra và ghi dữ liệu.
             uow.showtimes.lock_schedule()
             movie = uow.movies.get_by_id(movie_id)
             if movie is None:

@@ -21,7 +21,7 @@ class SQLAlchemyBookingIdempotencyRepository:
         if self._session.scalar(claim) is not None:
             return None
 
-        # READ COMMITTED gives this separate statement a snapshot that includes the winning commit.
+        # Ở mức READ COMMITTED, câu lệnh riêng này thấy kết quả giao dịch thắng đã commit.
         saved = self._session.get(model, (user_id, key))
         if saved is None or saved.booking_id is None or saved.response_body is None:
             raise RuntimeError("Booking idempotency record is incomplete")

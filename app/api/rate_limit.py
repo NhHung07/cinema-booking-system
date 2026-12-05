@@ -70,7 +70,7 @@ class RateLimiter(Protocol):
 
 
 class InMemoryRateLimiter:
-    """Thread-safe sliding-window rate limiter for single-process execution and tests."""
+    """Giới hạn theo cửa sổ trượt, an toàn giữa các luồng trong một tiến trình."""
 
     def __init__(self, *, clock: Callable[[], float] = time.time) -> None:
         self._clock = clock
@@ -120,7 +120,7 @@ class InMemoryRateLimiter:
 
 
 class RedisRateLimiter:
-    """Distributed sliding-window rate limiter backed by atomic Redis Lua execution."""
+    """Giới hạn phân tán theo cửa sổ trượt bằng lệnh Lua nguyên tử trên Redis."""
 
     def __init__(
         self,
@@ -141,6 +141,7 @@ class RedisRateLimiter:
         now_ms = int(now * 1000)
         window_ms = rule.window_seconds * 1000
         key = f"{self._prefix}{rule.name}:{subject}"
+        # UUID phân biệt các yêu cầu đến trong cùng một mili giây.
         member = f"{now_ms}:{uuid4().hex}"
 
         def check_window():
@@ -149,6 +150,7 @@ class RedisRateLimiter:
         try:
             raw = self._breaker.call(check_window) if self._breaker is not None else check_window()
         except (CircuitOpenError, RedisError, OSError, ValueError, TypeError):
+            # Redis gặp sự cố không được làm gián đoạn toàn bộ API.
             return self._fail_open(rule, now)
 
         allowed = bool(int(raw[0]))
@@ -180,7 +182,7 @@ class RedisRateLimiter:
 
 
 class RateLimitMiddleware:
-    """Edge rate-limiting ASGI middleware with per-endpoint rules and fail-open behavior."""
+    """Middleware ASGI giới hạn theo endpoint và cho qua khi bộ giới hạn lỗi."""
 
     def __init__(
         self,
@@ -279,7 +281,7 @@ class RateLimitMiddleware:
         return f"ip:{self._client_ip(scope)}"
 
     def _client_ip(self, scope) -> str:
-        # Uvicorn resolves forwarded addresses only from trusted transport peers.
+        # Uvicorn chỉ xử lý địa chỉ chuyển tiếp từ các proxy được tin cậy.
         client = scope.get("client")
         if client and len(client) >= 1 and client[0]:
             return str(client[0])

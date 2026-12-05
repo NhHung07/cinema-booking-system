@@ -24,7 +24,6 @@ class BookingService:
     def __init__(self, unit_of_work: UnitOfWork) -> None:
         self._unit_of_work = unit_of_work
 
-    # Quy trinh dat ve, giu ghe
     def create_booking(self, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
         self._validate_seat_ids(seat_ids)
         with self._unit_of_work as uow:
@@ -35,6 +34,7 @@ class BookingService:
     def create_idempotent_booking(self, user_id: int, showtime_id: int,
                                   seat_ids: list[int], key: str) -> tuple[dict, bool]:
         self._validate_seat_ids(seat_ids)
+        # Sắp xếp ghế để cùng một lựa chọn luôn tạo cùng dấu vân tay.
         canonical = json.dumps({"showtime_id": showtime_id, "seat_ids": sorted(seat_ids)},
                                sort_keys=True, separators=(",", ":"))
         fingerprint = "v1:" + hashlib.sha256(canonical.encode()).hexdigest()
@@ -43,7 +43,7 @@ class BookingService:
             if saved is not None:
                 if saved.fingerprint != fingerprint:
                     raise IdempotencyKeyConflictError("Idempotency-Key was already used with a different booking")
-                uow.rollback()  # Replay only reads the committed response.
+                uow.rollback()  # Lần gửi lại chỉ đọc phản hồi đã được commit.
                 return saved.body, True
             booking = self._write_booking(uow, user_id, showtime_id, seat_ids)
             body = BookingResponse.model_validate(booking).model_dump(mode="json")
@@ -119,7 +119,7 @@ class BookingService:
         )
         if booking.id is None:
             raise InvalidBookingError("Booking repository did not assign an identifier")
-        # PostgreSQL's unique constraint arbitrates competing claims on the same seat.
+        # Ràng buộc duy nhất của PostgreSQL phân xử các giao dịch tranh cùng ghế.
         uow.bookings.add_seats(booking.id, showtime_id, seat_ids)
         booking.seat_ids = list(seat_ids)
         return booking
@@ -132,21 +132,20 @@ class BookingService:
         with self._unit_of_work as uow:
             return uow.bookings.list_details_by_user_id(user_id)
 
-    # Lay thong tin ve
     def get_booking(self, user_id: int, booking_id: int) -> Booking:
         with self._unit_of_work as uow:
             booking = uow.bookings.get_by_id(booking_id)
-            self._ensure_owner(booking, user_id)  # Kiem tra quyen truy cap
+            self._ensure_owner(booking, user_id)
             return booking
 
-    # Huy dat ve
     def cancel_booking(self, user_id: int, booking_id: int) -> Booking:
         with self._unit_of_work as uow:
             booking = uow.bookings.get_by_id(booking_id)
             self._ensure_owner(booking, user_id)
-            assert booking is not None  # thu hẹp (narrow) kiểu optional sau _ensure_owner
+            assert booking is not None  # Quyền sở hữu đã được kiểm tra ở trên.
             showtime = self.lock_showtime(uow, booking.showtime_id)
             uow.seat_holds.lock_seats(booking.showtime_id, booking.seat_ids)
+            # Đọc lại sau khi lấy khóa vì trạng thái có thể đã thay đổi trong lúc chờ.
             booking = uow.bookings.get_by_id(booking_id)
             self._ensure_owner(booking, user_id)
             assert booking is not None

@@ -32,6 +32,7 @@ class SQLAlchemyUnitOfWork(UnitOfWork):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
+        # Commit phải được gọi tường minh; lỗi trong khối sẽ hủy giao dịch.
         if exc_type is not None:
             self.rollback()
 

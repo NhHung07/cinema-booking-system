@@ -1,4 +1,4 @@
-"""Store successful keyed booking responses in the booking transaction."""
+"""Lưu phản hồi đặt vé có khóa thành công trong cùng giao dịch đặt vé."""
 
 import sqlalchemy as sa
 from alembic import op

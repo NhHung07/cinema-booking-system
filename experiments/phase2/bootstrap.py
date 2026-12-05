@@ -25,7 +25,7 @@ def install_services():
     original = policy.read_bytes() if policy.exists() else None
     mode = policy.stat().st_mode if policy.exists() else None
     try:
-        # Prevent package post-install scripts from starting unmanaged services.
+        # Ngăn script sau cài đặt tự khởi động các dịch vụ không được quản lý.
         policy.write_text("#!/bin/sh\nexit 101\n")
         policy.chmod(0o755)
         run(["apt-get", "update", "-qq"], env=env)

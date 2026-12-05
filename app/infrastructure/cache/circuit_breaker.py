@@ -5,7 +5,7 @@ from time import monotonic
 
 
 class CircuitOpenError(Exception):
-    """The circuit is open or a recovery probe is already running."""
+    """Mạch đang mở hoặc đã có yêu cầu thăm dò phục hồi."""
 
 
 class CircuitState(StrEnum):
@@ -22,7 +22,7 @@ _STATE_CODES = {
 
 
 class CircuitBreaker:
-    """Thread-safe three-state circuit breaker for optional external dependencies."""
+    """Bộ ngắt mạch ba trạng thái, an toàn giữa các luồng, cho dịch vụ phụ trợ."""
 
     def __init__(
         self,
@@ -67,6 +67,7 @@ class CircuitBreaker:
 
     def _acquire(self) -> int:
         with self._lock:
+            # Chỉ cho phép một yêu cầu thăm dò trong trạng thái nửa mở.
             if self._state == CircuitState.HALF_OPEN:
                 raise CircuitOpenError
             if self._state == CircuitState.OPEN:
@@ -95,7 +96,7 @@ class CircuitBreaker:
     def _transition(self, target: CircuitState) -> None:
         previous = self._state
         self._state = target
-        # Ignore completions of operations admitted in earlier circuit states.
+        # Bỏ qua kết quả của các thao tác bắt đầu ở trạng thái mạch trước đó.
         self._generation += 1
         if self._on_state_change is not None:
             self._on_state_change(previous, target)

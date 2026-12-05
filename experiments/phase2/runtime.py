@@ -36,7 +36,7 @@ class Processes:
         return process
 
     def stop(self, process) -> None:
-        # The session/group may outlive its original leader (e.g. Uvicorn workers).
+        # Phiên hoặc nhóm tiến trình có thể còn sống sau tiến trình dẫn đầu (ví dụ worker Uvicorn).
         for sig, timeout in [(signal.SIGTERM, 10), (signal.SIGKILL, 5)]:
             try:
                 os.killpg(process.pid, sig)

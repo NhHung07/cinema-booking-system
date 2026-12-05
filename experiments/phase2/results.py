@@ -65,7 +65,7 @@ class RequestLedger:
         if not self.start <= started < self.end:
             return
         self.requests += 1
-        # R3 accepts one 201 and the remaining 409; correctness is checked per wave.
+        # R3 chấp nhận một phản hồi 201 và các phản hồi còn lại là 409; kiểm tra đúng sai theo từng đợt.
         good = status == expected or (kind in {"conflict", "hold_conflict"} and status == 409)
         self.failures += not good and not overloaded
         self.booking_rejections += overloaded
@@ -115,7 +115,7 @@ def aggregate_runs(rows: list[dict], expected: int, expected_matrix: list[dict] 
             values = [r[metric] for r in runs if r.get(metric) is not None]
             if values:
                 summary.update({f"{metric}_median": median(values), f"{metric}_min": min(values), f"{metric}_max": max(values)})
-        # Per-run percentiles stay separate; never average worker percentiles.
+        # Giữ percentile của từng lượt chạy riêng biệt; không lấy trung bình percentile của các worker.
         summary["latencies"] = {name: {"p95_median_ms": median(v), "p95_min_ms": min(v), "p95_max_ms": max(v)}
                                 for name in sorted({k for r in runs for k in r.get("groups", {})})
                                 if (v := [r["groups"][name]["p95_ms"] for r in runs if name in r.get("groups", {})])}

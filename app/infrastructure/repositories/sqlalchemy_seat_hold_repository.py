@@ -16,7 +16,7 @@ class SQLAlchemySeatHoldRepository:
 
     def lock_owner(self, showtime_id: int, user_id: int) -> None:
         if self._session.get_bind().dialect.name == "postgresql":
-            # PostgreSQL's two-integer keys are separate from the bigint seat keys.
+            # Khóa hai số nguyên của PostgreSQL tách biệt với khóa ghế kiểu bigint.
             self._session.execute(text(
                 "SELECT pg_advisory_xact_lock(CAST(:showtime AS integer), CAST(:owner AS integer))"
             ).execution_options(cinema_seat_hold_lock=True), {"showtime": showtime_id, "owner": user_id})
@@ -24,9 +24,10 @@ class SQLAlchemySeatHoldRepository:
     def lock_seats(self, showtime_id: int, seat_ids: list[int]) -> None:
         if self._session.get_bind().dialect.name != "postgresql":
             return
-        # Only IDs representable by the PostgreSQL seat column can name a lock.
-        # Selection validation rejects out-of-range IDs through the usual API error path.
+        # Chỉ tạo khóa cho ID nằm trong miền của cột ghế PostgreSQL.
+        # ID ngoài miền sẽ bị bước kiểm tra lựa chọn từ chối qua lỗi API thông thường.
         keys = [(showtime_id << 32) | seat_id for seat_id in seat_ids if 0 < seat_id < (1 << 31)]
+        # Lấy khóa theo thứ tự tăng dần để giảm nguy cơ deadlock giữa các giao dịch.
         if keys:
             self._session.execute(text(
                 "SELECT pg_advisory_xact_lock(seat_key) "
@@ -36,7 +37,7 @@ class SQLAlchemySeatHoldRepository:
     def now(self) -> datetime:
         if self._session.get_bind().dialect.name == "postgresql":
             return self._session.execute(select(func.clock_timestamp())).scalar_one()
-        # SQLite supports the local API tests, PostgreSQL arbitrates real concurrency.
+        # SQLite phục vụ kiểm thử API cục bộ; PostgreSQL xử lý tranh chấp thực tế.
         return datetime.now(UTC)
 
     def owned_showtime(self, hold_id: UUID, user_id: int) -> int | None:
@@ -63,7 +64,7 @@ class SQLAlchemySeatHoldRepository:
         return set(self._session.scalars(statement))
 
     def unavailable_snapshot(self, showtime_id: int) -> tuple[set[int], set[int]]:
-        # One statement sees a hold-to-booking transition entirely before or after commit.
+        # Một câu lệnh nhìn thấy toàn bộ chuyển đổi từ giữ ghế sang đặt vé trước hoặc sau commit.
         now = (func.statement_timestamp() if self._session.get_bind().dialect.name == "postgresql"
                else datetime.now(UTC))
         booked = select(BookingSeatModel.seat_id, literal("BOOKED")).where(

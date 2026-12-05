@@ -51,7 +51,7 @@ export function AdminDashboardPage() {
     void getRooms()
       .then(setRooms)
       .catch(() => {
-        // Fallback to room names present in analytics payload if rooms list fails.
+        // Dùng tên phòng trong số liệu thống kê nếu không tải được danh sách phòng.
       });
   }, []);
 

@@ -17,8 +17,8 @@ class SQLAlchemyShowtimeRepository(ShowtimeRepository):
 
     def lock_schedule(self) -> None:
         if self._session.get_bind().dialect.name == "postgresql":
-            # One catalog transaction can affect several rooms. The negative key
-            # keeps this lock separate from the positive booking seat keys.
+            # Một giao dịch danh mục có thể ảnh hưởng nhiều phòng. Khóa âm giúp
+            # tách khóa lịch khỏi các khóa ghế dương khi đặt vé.
             self._session.execute(text("SELECT pg_advisory_xact_lock(CAST(-1 AS bigint))"))
 
     def list(self, movie_id: int | None = None, show_date: date | None = None) -> list[Showtime]:

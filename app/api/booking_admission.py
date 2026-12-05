@@ -19,7 +19,7 @@ class BookingAdmissionMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not self.limit or not is_booking_post(scope):
             return await self.app(scope, receive, send)
-        # A worker's event loop cannot interleave the test and increment.
+        # Event loop của một worker không xen tác vụ giữa bước kiểm tra và tăng bộ đếm.
         if self.in_flight >= self.limit:
             scope["cinema.booking_overloaded"] = True
             if self.metrics:
@@ -36,8 +36,8 @@ class BookingAdmissionMiddleware:
             try:
                 return await asyncio.shield(handler)
             except asyncio.CancelledError:
-                # Cancelling a request task cannot stop a running synchronous DB operation.
-                # Keep its session and permit alive until the inner ASGI call has cleaned up.
+                # Hủy tác vụ yêu cầu không dừng được thao tác cơ sở dữ liệu đồng bộ đang chạy.
+                # Giữ phiên và suất xử lý đến khi lời gọi ASGI bên trong dọn dẹp xong.
                 while not handler.done():
                     try:
                         await asyncio.shield(handler)

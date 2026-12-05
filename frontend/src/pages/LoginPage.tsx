@@ -71,7 +71,7 @@ export function LoginPage() {
           saveToken(token.access_token, user.email, user.role, user.full_name);
         }
       } catch {
-        // Fallback silently if getMe fails
+        // Tiếp tục với thông tin dự phòng khi không tải được hồ sơ.
       }
 
       navigate(resolveRedirect(resolvedRole === "admin"), { replace: true });

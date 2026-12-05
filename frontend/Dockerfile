@@ -1,4 +1,4 @@
-# Stage 1: Build React static bundle
+# Giai đoạn 1: Biên dịch các tệp tĩnh của React
 FROM node:20-alpine AS builder
 
 WORKDIR /app
@@ -13,7 +13,7 @@ ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
 RUN npm run build
 
-# Stage 2: Serve static files with Nginx
+# Giai đoạn 2: Phục vụ các tệp tĩnh bằng Nginx
 FROM nginx:alpine
 
 COPY --from=builder /app/dist /usr/share/nginx/html

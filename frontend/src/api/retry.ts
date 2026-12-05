@@ -55,7 +55,7 @@ function stripQueryAndBase(url?: string): string {
       return new URL(withoutQuery).pathname;
     }
   } catch {
-    // Fall back to raw path handling below.
+    // Nếu URL không hợp lệ, tiếp tục xử lý chuỗi đường dẫn ban đầu.
   }
   return withoutQuery;
 }
@@ -71,6 +71,7 @@ export function isRetryableRequest(config?: RetryableRequestConfig): config is R
   if (method !== "post") {
     return false;
   }
+  // Chỉ thử lại POST khi endpoint hỗ trợ xác nhận lại hoặc có khóa chống trùng.
   const path = stripQueryAndBase(config.url);
   return (
     CONFIRM_HOLD_PATH.test(path) ||
@@ -125,6 +126,7 @@ export function computeRetryDelayMs(
   if (retryAfterMs !== null) {
     return retryAfterMs <= maxDelayMs ? retryAfterMs : null;
   }
+  // Thêm độ trễ ngẫu nhiên để các client không đồng loạt gửi lại.
   const exponential = Math.min(maxDelayMs, baseDelayMs * 2 ** attemptIndex);
   return Math.round(exponential * (0.5 + 0.5 * random()));
 }

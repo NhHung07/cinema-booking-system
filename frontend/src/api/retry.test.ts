@@ -55,7 +55,7 @@ describe("retry policy", () => {
     ).toBe(true);
     expect(isRetryableRequest(makeConfig({ method: "post", url: "/seat-holds/abc-1/confirm" }))).toBe(true);
 
-    // Unsafe POST endpoints or opted-out requests must never auto-retry.
+    // Không tự động gửi lại POST không an toàn hoặc yêu cầu đã tắt retry.
     expect(isRetryableRequest(makeConfig({ method: "post", url: "/seat-holds" }))).toBe(false);
     expect(isRetryableRequest(makeConfig({ method: "post", url: "/bookings" }))).toBe(false);
     expect(

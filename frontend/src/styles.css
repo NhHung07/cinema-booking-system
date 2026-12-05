@@ -2574,7 +2574,7 @@ button, input, select, textarea {
 }
 
 /* ==========================================================================
-   ADMIN ANALYTICS DASHBOARD STYLES
+   GIAO DIỆN THỐNG KÊ QUẢN TRỊ
    ========================================================================== */
 
 .analytics-page {
@@ -2586,7 +2586,7 @@ button, input, select, textarea {
   gap: 1.75rem;
 }
 
-/* Header & Controls */
+/* Tiêu đề và bộ điều khiển */
 .analytics-header {
   display: flex;
   justify-content: space-between;
@@ -2717,7 +2717,7 @@ button, input, select, textarea {
   border-radius: 0.75rem;
 }
 
-/* KPI Stat Cards Grid */
+/* Lưới thẻ chỉ số thống kê */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -2869,7 +2869,7 @@ button, input, select, textarea {
   transition: width 0.5s ease;
 }
 
-/* Dashboard Sections */
+/* Các phần của bảng thống kê */
 .dashboard-section {
   background: var(--bg-card);
   border: 1px solid var(--border-card);
@@ -2914,7 +2914,7 @@ button, input, select, textarea {
   gap: 1rem;
 }
 
-/* Revenue Chart Card */
+/* Thẻ biểu đồ doanh thu */
 .chart-card__header {
   display: flex;
   justify-content: space-between;
@@ -3042,7 +3042,7 @@ button, input, select, textarea {
   font-size: 0.9rem;
 }
 
-/* Two-column layout */
+/* Bố cục hai cột */
 .analytics-two-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3061,7 +3061,7 @@ button, input, select, textarea {
   white-space: nowrap;
 }
 
-/* Top Movies List */
+/* Danh sách phim nổi bật */
 .top-movies-list {
   display: flex;
   flex-direction: column;
@@ -3212,7 +3212,7 @@ button, input, select, textarea {
   transition: width 0.4s ease;
 }
 
-/* Room Occupancy Section */
+/* Thống kê tỷ lệ lấp đầy phòng */
 .rooms-container {
   display: flex;
   flex-direction: column;
@@ -3356,7 +3356,7 @@ button, input, select, textarea {
   color: #38bdf8;
 }
 
-/* Recent Bookings Table */
+/* Bảng đơn đặt vé gần đây */
 .recent-bookings-card {
   overflow: hidden;
 }
@@ -3514,7 +3514,7 @@ button, input, select, textarea {
   padding: 3rem 1rem !important;
 }
 
-/* Skeleton Loading */
+/* Giao diện khung chờ tải */
 .skeleton-text {
   display: inline-block;
   width: 120px;
@@ -3529,7 +3529,7 @@ button, input, select, textarea {
   50% { opacity: 0.2; }
 }
 
-/* Responsive Breakpoints */
+/* Các điểm chuyển bố cục theo kích thước màn hình */
 @media (max-width: 1024px) {
   .kpi-grid {
     grid-template-columns: repeat(2, 1fr);

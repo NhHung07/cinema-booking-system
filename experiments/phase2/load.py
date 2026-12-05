@@ -142,7 +142,7 @@ class CinemaUser(FastHttpUser):
         return "booking_overloaded" if overloaded else status
 
     def read_catalog(self):
-        # A fixed ten-request cycle gives 20/40/30/10 rather than random mix drift.
+        # Chu kỳ cố định mười yêu cầu giữ đúng tỷ lệ 20/40/30/10 thay vì lệch do ngẫu nhiên.
         choice = self.read_sequence % 10
         self.read_sequence += 1
         movie = self.rng.randint(1, min(50, self.state.dataset.movies))
@@ -185,7 +185,7 @@ class CinemaUser(FastHttpUser):
             return 0 if status == 201 else status
         wave["holds_created"] += 1
         status = self.send_request("POST", f"/seat-holds/{hold_id}/confirm", "confirm", 201, headers=headers)
-        # Only a hold rejected because a competing user won should count as an expected conflict.
+        # Chỉ tính xung đột dự kiến khi lượt giữ bị từ chối vì người dùng khác đã thắng.
         return "confirm_conflict" if status == 409 else status
 
     @task
@@ -213,10 +213,10 @@ class CinemaUser(FastHttpUser):
 
 
 class BookingComparisonUser(CinemaUser):
-    # FastHttpUser configures timeouts on the session, not individual requests.
+    # FastHttpUser cấu hình thời gian chờ trên phiên thay vì từng yêu cầu.
     connection_timeout = BOOKING_CLIENT_TIMEOUT_SECONDS
     network_timeout = BOOKING_CLIENT_TIMEOUT_SECONDS
-    # Apply the same pacing to every arm: fast rejections must not saturate Locust.
+    # Áp dụng cùng nhịp gửi cho mọi nhóm để phản hồi từ chối nhanh không làm quá tải Locust.
     wait_time = constant_pacing(BOOKING_USER_PERIOD_SECONDS)
 
 

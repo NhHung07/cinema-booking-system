@@ -1,4 +1,4 @@
-"""Add temporary seat holds and their seat allocations."""
+"""Thêm lượt giữ ghế tạm thời và các ghế được giữ."""
 
 import sqlalchemy as sa
 from alembic import op

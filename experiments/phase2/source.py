@@ -1,4 +1,4 @@
-"""Source selection shared by packaging and experiment capture (stdlib only)."""
+"""Chọn mã nguồn dùng chung cho đóng gói và ghi nhận thí nghiệm (chỉ dùng thư viện chuẩn)."""
 
 from pathlib import Path
 

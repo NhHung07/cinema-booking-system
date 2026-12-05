@@ -75,13 +75,13 @@ function SeatCheckout({ showtimeId, isAdmin, account }: {
     setError(null);
     setIsLoading(true);
     try {
-      // Booking recovery is independent of display metadata.
+      // Khôi phục lượt đặt vé độc lập với việc tải thông tin hiển thị.
       void getShowtime(showtimeId)
         .then(async (foundShowtime) => {
           setShowtime(foundShowtime);
           setMovie(await getMovieById(foundShowtime.movie_id));
         })
-        .catch(() => { /* The booking ID remains available without poster metadata. */ });
+        .catch(() => { /* Vẫn có thể hiển thị mã đơn khi không tải được thông tin phim. */ });
       const availability = await getShowtimeSeats(showtimeId);
       setAvailability(availability);
       setSelectedSeatIds([]);
@@ -202,7 +202,7 @@ function SeatCheckout({ showtimeId, isAdmin, account }: {
       if (id === null) window.sessionStorage.removeItem(storageKey);
       else window.sessionStorage.setItem(storageKey, id);
     } catch {
-      // The server can still restore active holds when browser storage is unavailable.
+      // Máy chủ vẫn khôi phục được lượt giữ còn hiệu lực khi bộ nhớ trình duyệt không khả dụng.
     }
   }
 
@@ -232,7 +232,7 @@ function SeatCheckout({ showtimeId, isAdmin, account }: {
     try {
       setAvailability(await getShowtimeSeats(showtimeId));
     } catch {
-      // Keep the hold or confirmed booking visible if refreshing the map fails.
+      // Giữ thông tin lượt giữ hoặc đơn đã xác nhận khi làm mới sơ đồ thất bại.
     }
   }
 
@@ -262,6 +262,7 @@ function SeatCheckout({ showtimeId, isAdmin, account }: {
       } else if (status === 503 || code === "booking_overloaded") {
         setError(getApiErrorMessage(requestError));
       } else if (status === undefined || status >= 500 || code === "active_hold_exists") {
+        // Lỗi mạng hoặc máy chủ chưa cho biết chắc lượt giữ đã được tạo hay chưa.
         setNeedsStatusCheck(true);
         setError("Chưa xác nhận được lượt giữ ghế. Hãy kiểm tra trạng thái trước khi gửi lại.");
       } else {

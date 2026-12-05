@@ -10,7 +10,7 @@ class SavedBookingResponse:
 
 class BookingIdempotencyRepository(Protocol):
     def claim_or_read(self, user_id: int, key: str, fingerprint: str) -> SavedBookingResponse | None:
-        """Return None when this transaction owns the newly inserted key."""
+        """Trả về None khi giao dịch này sở hữu khóa vừa được tạo."""
         ...
 
     def complete(self, user_id: int, key: str, booking_id: int, response_body: dict) -> None: ...

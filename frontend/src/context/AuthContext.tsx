@@ -72,7 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         })
         .catch(() => {
-          // Token expired or invalid -> log out to clear corrupted auth state
+          // Đăng xuất khi token hết hạn hoặc không hợp lệ để xóa trạng thái xác thực cũ.
           logout();
         });
     }

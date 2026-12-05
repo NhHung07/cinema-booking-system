@@ -62,9 +62,9 @@ def generate_report(root: Path) -> dict:
                                "p95_upper_ms": data["p95_upper_ms"]})
         _csv(root / "booking-timing.csv", timing)
 
-    # Explicit writable cache avoids touching the user's home from a Kaggle worker.
+    # Chỉ định cache có quyền ghi để worker Kaggle không đụng tới thư mục cá nhân.
     os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "cinema-phase2-matplotlib"))
-    # Matplotlib reads MPLBACKEND during import. Kaggle can pass its inline backend to our subprocess.
+    # Matplotlib đọc MPLBACKEND khi import; Kaggle có thể truyền backend inline cho tiến trình con.
     os.environ["MPLBACKEND"] = "Agg"
     import matplotlib
     matplotlib.use("Agg")
@@ -119,7 +119,7 @@ def generate_report(root: Path) -> dict:
     plt.close(latency)
 
     resources, axes = plt.subplots(2, 1, figsize=(13, 7))
-    # Global elapsed time keeps every run visible, including invalid runs.
+    # Dùng thời gian tích lũy để hiển thị mọi lượt chạy, kể cả lượt không hợp lệ.
     origin = None
     colors = {"api": "tab:blue", "postgres": "tab:orange", "redis": "tab:green", "load": "tab:red"}
     observed_components = set()

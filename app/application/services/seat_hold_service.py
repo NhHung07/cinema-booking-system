@@ -21,6 +21,7 @@ class SeatHoldService:
         seat_ids = sorted(seat_ids)
         with self._uow as uow:
             showtime = BookingService.lock_showtime(uow, showtime_id)
+            # Khóa chủ lượt giữ trước, rồi khóa ghế theo thứ tự thống nhất giữa các giao dịch.
             uow.seat_holds.lock_owner(showtime_id, user_id)
             uow.seat_holds.lock_seats(showtime_id, seat_ids)
             now = uow.seat_holds.now()
@@ -33,6 +34,7 @@ class SeatHoldService:
             if set(seat_ids) & uow.bookings.booked_seat_ids(showtime_id) or uow.seat_holds.active_seat_ids(
                     showtime_id, now, seat_ids):
                 raise SeatHoldConflictError("seats_unavailable", "Một hoặc nhiều ghế đã được giữ hoặc đặt")
+            # Lượt giữ không được kéo dài quá thời điểm suất chiếu bắt đầu.
             hold = SeatHold(uuid4(), user_id, showtime_id, seat_ids,
                             min(now + self._duration, BookingService.showtime_start(showtime)))
             uow.seat_holds.add(hold)
@@ -41,7 +43,7 @@ class SeatHoldService:
 
     def get(self, user_id: int, hold_id: UUID) -> SeatHold:
         with self._uow as uow:
-            # An in-flight confirmation might still commit after the hold expires.
+            # Xác nhận đang xử lý vẫn có thể commit sau khi thời hạn giữ ghế đã qua.
             hold, _, _ = self._lock_owned(uow, user_id, hold_id, lock_seats=False)
             return hold
 
@@ -92,6 +94,7 @@ class SeatHoldService:
 
     @staticmethod
     def _effective(hold: SeatHold, now: datetime) -> SeatHold:
+        # Suy ra trạng thái hết hạn khi đọc, không cần tác vụ nền cập nhật từng lượt giữ.
         if hold.status == "ACTIVE" and now >= hold.expires_at:
             return replace(hold, status="EXPIRED")
         return hold

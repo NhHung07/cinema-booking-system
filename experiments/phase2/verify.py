@@ -24,7 +24,7 @@ def main():
         env = dict(os.environ, PHASE2_ADMIN_URL=admin, PHASE2_REDIS_URL=redis_url)
         result = subprocess.run([sys.executable, "-B", "-m", "pytest", "-p", "no:cacheprovider"], cwd=ROOT, env=env)
         if result.returncode:
-            # Preserve diagnostic logs without copying any environment secrets.
+            # Giữ nhật ký chẩn đoán mà không sao chép bí mật từ môi trường.
             for name in ["postgres.log", "initdb.log", "redis.log"]:
                 log = directory / name
                 if log.exists():

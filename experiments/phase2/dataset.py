@@ -46,7 +46,7 @@ def allocation_pair(allocation: int, spec: DatasetSpec) -> tuple[int, int]:
 
 
 def seat_hold_waves(manifest: dict, scenario: str, users: int):
-    """Allocate fresh seats for each synchronized wave of hold requests."""
+    """Cấp ghế mới cho mỗi đợt yêu cầu giữ ghế được đồng bộ."""
     if scenario == "H2":
         yield from ((allocation,) for allocation in manifest["available"])
         return
@@ -117,7 +117,7 @@ def seed_database(engine, manifest: dict) -> None:
 
 
 def database_fingerprint(engine) -> dict:
-    # Aggregate every row, including payloads, to detect an incorrect template restore.
+    # Tổng hợp mọi hàng, gồm cả payload, để phát hiện khôi phục mẫu dữ liệu sai.
     result = {}
     with engine.connect() as conn:
         for table in ["users", "movies", "seats", "showtimes", "bookings", "booking_seats",

@@ -105,7 +105,7 @@ class ResourceSampler:
                             family = []
                         for process in family:
                             try:
-                                # Reuse Process objects: cpu_percent is relative to the previous sample.
+                                # Tái sử dụng đối tượng Process vì cpu_percent tính theo lần lấy mẫu trước.
                                 process = self.processes.setdefault(process.pid, process)
                                 cpu += process.cpu_percent()
                                 rss += process.memory_info().rss
@@ -123,7 +123,7 @@ class ResourceSampler:
                     stream.flush()
                     self.stopped.wait(1)
         except Exception as exc:
-            # Do not persist connection strings or exception messages containing secrets.
+            # Không lưu chuỗi kết nối hoặc thông báo lỗi có thể chứa thông tin bí mật.
             self.errors.append(type(exc).__name__)
         finally:
             if connection is not None:
@@ -135,7 +135,7 @@ class ResourceSampler:
         result = {"errors": self.errors, "generator_saturated": bool(load) and sum(v >= 90 for v in load) / len(load) >= .2}
         api_sets = {tuple(s["process_ids"]) for s in samples if s["component"] == "api"}
         result["api_process_changed"] = len(api_sets) > 1 or () in api_sets
-        # Include warm-up and drain; a healthy measurement interval cannot erase a service failure.
+        # Tính cả giai đoạn khởi động và kết thúc; khoảng đo tốt không xóa được lỗi dịch vụ.
         missing = set(self.missing_at_stop)
         for sample in self.samples:
             component = sample["component"]

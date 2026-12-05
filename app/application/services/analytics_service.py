@@ -91,6 +91,7 @@ class AnalyticsService:
     def _build_room_occupancy(aggregates: list[RoomOccupancyAggregate]) -> list[RoomOccupancyStats]:
         stats: list[RoomOccupancyStats] = []
         for row in aggregates:
+            # Bảo đảm sức chứa không bỏ sót suất đã có ghế được đặt.
             effective_showtimes = max(
                 row.showtimes_count,
                 row.distinct_booked_showtimes,
@@ -136,6 +137,7 @@ class AnalyticsService:
             ]
 
         today_d = now.date()
+        # Điền giá trị 0 cho ngày không phát sinh vé để biểu đồ không bị đứt quãng.
         date_points: dict[str, dict[str, int]] = {
             (today_d - timedelta(days=i)).isoformat(): {"revenue": 0, "tickets": 0}
             for i in range(days - 1, -1, -1)
