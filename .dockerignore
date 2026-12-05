@@ -1,4 +1,6 @@
 .git
+**/.env
+**/.env.*
 .venv
 frontend
 node_modules
@@ -7,4 +9,5 @@ __pycache__
 .pytest_cache
 .coverage
 benchmark/results
-
+report
+static/uploads

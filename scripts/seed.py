@@ -1,6 +1,6 @@
-"""Tạo dữ liệu demo gồm 6 phim và mang tính idempotent sau khi chạy `alembic upgrade head`."""
+"""Bổ sung dữ liệu demo sau khi chạy `alembic upgrade head`."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta, timezone
 from pathlib import Path
 import sys
 
@@ -9,11 +9,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from app.core.security import hash_password
-from app.infrastructure.database.models import MovieModel, SeatModel, ShowtimeModel, UserModel
+from app.domain.entities import Showtime
+from app.domain.services.scheduling import screening_windows_overlap
+from app.infrastructure.database.models import BookingModel, BookingSeatModel, MovieModel, SeatModel, UserModel
 from app.infrastructure.database.session import SessionLocal
+from app.infrastructure.repositories.sqlalchemy_showtime_repository import SQLAlchemyShowtimeRepository
 
 DEMO_MOVIES = [
     {
@@ -61,8 +64,21 @@ DEMO_MOVIES = [
 ]
 
 
+def add_demo_showtime(
+    showtimes: SQLAlchemyShowtimeRepository, movie: MovieModel, room_name: str, start_time: datetime
+) -> Showtime | None:
+    if any(
+        screening_windows_overlap(start_time, movie.duration_minutes, existing.start_time, duration)
+        for existing, duration in showtimes.list_room_schedule(room_name)
+    ):
+        return None
+    return showtimes.add(Showtime(id=None, movie_id=movie.id, room_name=room_name, start_time=start_time))
+
+
 def main() -> None:
     with SessionLocal() as session:
+        showtimes = SQLAlchemyShowtimeRepository(session)
+        showtimes.lock_schedule()
         movie_map: dict[str, MovieModel] = {}
         for m_data in DEMO_MOVIES:
             movie = session.scalar(select(MovieModel).where(MovieModel.title == m_data["title"]))
@@ -76,11 +92,6 @@ def main() -> None:
                 )
                 session.add(movie)
                 session.flush()
-            else:
-                movie.description = m_data["description"]
-                movie.duration_minutes = m_data["duration_minutes"]
-                movie.release_date = m_data["release_date"]
-                movie.poster_url = m_data.get("poster_url")
             movie_map[m_data["title"]] = movie
 
         for room in ("ROOM_1", "ROOM_2"):
@@ -91,40 +102,22 @@ def main() -> None:
 
         session.flush()
 
-        day1 = datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        day2 = day1 + timedelta(days=1)
+        now_utc = datetime.now(UTC)
+        vn_tz = timezone(timedelta(hours=7))
+        today_vn = now_utc.astimezone(vn_tz).date()
 
-        planned_showtimes = [
-            # Ngày 1
-            ("Interstellar", "ROOM_1", day1 + timedelta(hours=1)),
-            ("Inception", "ROOM_1", day1 + timedelta(hours=5)),
-            ("Oppenheimer", "ROOM_1", day1 + timedelta(hours=9)),
-            ("Dune: Part Two", "ROOM_2", day1 + timedelta(hours=1, minutes=30)),
-            ("The Dark Knight", "ROOM_2", day1 + timedelta(hours=5, minutes=30)),
-            ("Avatar: The Way of Water", "ROOM_2", day1 + timedelta(hours=9, minutes=30)),
-            # Ngày 2
-            ("The Dark Knight", "ROOM_1", day2 + timedelta(hours=1)),
-            ("Dune: Part Two", "ROOM_1", day2 + timedelta(hours=5)),
-            ("Interstellar", "ROOM_1", day2 + timedelta(hours=9)),
-            ("Avatar: The Way of Water", "ROOM_2", day2 + timedelta(hours=1)),
-            ("Inception", "ROOM_2", day2 + timedelta(hours=5, minutes=30)),
-            ("Oppenheimer", "ROOM_2", day2 + timedelta(hours=9)),
-        ]
-
-        for title, room, st_time in planned_showtimes:
-            movie = movie_map.get(title)
-            if movie is not None:
-                exists = session.scalar(
-                    select(ShowtimeModel.id)
-                    .where(
-                        ShowtimeModel.movie_id == movie.id,
-                        ShowtimeModel.room_name == room,
-                        ShowtimeModel.start_time == st_time,
-                    )
-                    .limit(1)
-                )
-                if not exists:
-                    session.add(ShowtimeModel(movie_id=movie.id, room_name=room, start_time=st_time))
+        demo_movies = list(movie_map.values())
+        slot_times = (time(9, 30), time(13, 15), time(17, 0), time(20, 45))
+        rooms = ("ROOM_1", "ROOM_2")
+        for day_offset in range(6):
+            target_date = today_vn + timedelta(days=day_offset)
+            for slot_index, slot_time in enumerate(slot_times):
+                st_utc = datetime.combine(target_date, slot_time, tzinfo=vn_tz).astimezone(UTC)
+                if st_utc <= now_utc + timedelta(minutes=30):
+                    continue
+                for room_index, room in enumerate(rooms):
+                    movie_index = (day_offset * len(slot_times) + slot_index) * len(rooms) + room_index
+                    add_demo_showtime(showtimes, demo_movies[movie_index % len(demo_movies)], room, st_utc)
 
         # Seed demo users (idempotent)
         demo_users = [
@@ -147,14 +140,9 @@ def main() -> None:
                 )
                 session.add(user)
                 session.flush()
-            else:
-                user.role = role
-                user.password_hash = hash_password(pwd)
-                user.full_name = name
             user_map[email] = user
 
         # Seed past showtimes & realistic bookings across the last 7 days (idempotent)
-        now = datetime.now(UTC)
         past_showtime_specs = [
             # (days_ago, hour, minute, movie_title, room_name, [(user_email, [seat_row_num]), ...])
             (
@@ -191,66 +179,32 @@ def main() -> None:
             ),
         ]
 
-        from app.infrastructure.database.models import BookingModel, BookingSeatModel
-
         for days_ago, hour, minute, m_title, room, bookings_info in past_showtime_specs:
-            movie = movie_map.get(m_title)
-            if not movie:
+            movie = movie_map[m_title]
+            st_date = datetime.combine(
+                now_utc.date() - timedelta(days=days_ago), time(hour, minute), tzinfo=UTC
+            )
+            if st_date + timedelta(minutes=movie.duration_minutes) > now_utc:
                 continue
-            st_date = (now - timedelta(days=days_ago)).replace(
-                hour=hour, minute=minute, second=0, microsecond=0
-            )
-            st = session.scalar(
-                select(ShowtimeModel).where(
-                    ShowtimeModel.movie_id == movie.id,
-                    ShowtimeModel.room_name == room,
-                    ShowtimeModel.start_time == st_date,
-                )
-            )
-            if not st:
-                st = ShowtimeModel(movie_id=movie.id, room_name=room, start_time=st_date)
-                session.add(st)
-                session.flush()
+            st = add_demo_showtime(showtimes, movie, room, st_date)
+            if st is None:
+                continue
 
-            # Create bookings for this showtime if not already created
             for u_email, seat_tuples in bookings_info:
-                target_user = user_map.get(u_email)
-                if not target_user:
+                seats = list(session.scalars(select(SeatModel).where(
+                    SeatModel.room_name == room,
+                    tuple_(SeatModel.row, SeatModel.number).in_(seat_tuples),
+                )))
+                if not seats:
                     continue
-
-                existing_booking = session.scalar(
-                    select(BookingModel).where(
-                        BookingModel.user_id == target_user.id,
-                        BookingModel.showtime_id == st.id,
-                    )
+                booking = BookingModel(
+                    user_id=user_map[u_email].id,
+                    showtime_id=st.id,
+                    status="CONFIRMED",
+                    created_at=st_date - timedelta(hours=3),
+                    booking_seats=[BookingSeatModel(showtime_id=st.id, seat_id=seat.id) for seat in seats],
                 )
-                if not existing_booking:
-                    booking_time = st_date - timedelta(hours=3)
-                    new_booking = BookingModel(
-                        user_id=target_user.id,
-                        showtime_id=st.id,
-                        status="CONFIRMED",
-                        created_at=booking_time,
-                    )
-                    session.add(new_booking)
-                    session.flush()
-
-                    for row_code, num in seat_tuples:
-                        seat_obj = session.scalar(
-                            select(SeatModel).where(
-                                SeatModel.room_name == room,
-                                SeatModel.row == row_code,
-                                SeatModel.number == num,
-                            )
-                        )
-                        if seat_obj:
-                            session.add(
-                                BookingSeatModel(
-                                    booking_id=new_booking.id,
-                                    showtime_id=st.id,
-                                    seat_id=seat_obj.id,
-                                )
-                            )
+                session.add(booking)
 
         session.commit()
     print("Seed data is ready (6 movies, demo accounts, showtimes, and recent bookings).")

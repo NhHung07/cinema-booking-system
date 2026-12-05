@@ -27,7 +27,7 @@ export function BookingTicketModal({
 
   const meta = getMovieMeta(movie);
   const totalPrice = selectedSeats.reduce(
-    (sum, seat) => sum + getSeatPrice(seat.seat_number),
+    (sum, seat) => sum + (seat.price ?? getSeatPrice(seat.seat_number)),
     0
   );
 
@@ -114,7 +114,7 @@ export function BookingTicketModal({
 
         {/* Các nút hành động của Modal */}
         <div className="modal-actions">
-          <Link to="/my-bookings" className="button button--glow button--wide">
+          <Link to="/my-bookings" className="button button--glow button--wide" onClick={onClose}>
             <Ticket size={18} />
             <span>Xem trong "Vé của tôi"</span>
             <ArrowRight size={16} />

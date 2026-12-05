@@ -10,8 +10,8 @@ interface SeatButtonProps {
 }
 
 export function SeatButton({ seat, selected, disabled = false, onToggle }: SeatButtonProps) {
-  const isVip = isVipSeat(seat.seat_number);
-  const price = getSeatPrice(seat.seat_number);
+  const isVip = seat.seat_type ? seat.seat_type === "VIP" : isVipSeat(seat.seat_number);
+  const price = seat.price ?? getSeatPrice(seat.seat_number);
 
   let statusClass = "seat-btn--available";
   if (selected) {

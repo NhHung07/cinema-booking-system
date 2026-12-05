@@ -85,13 +85,22 @@ const FALLBACK_POSTERS = [
   "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=700&q=85",
   "https://images.unsplash.com/photo-1536440136628-849c177e76a1?auto=format&fit=crop&w=700&q=85",
   "https://images.unsplash.com/photo-1574267432553-4b4628081c31?auto=format&fit=crop&w=700&q=85",
-  "https://images.unsplash.com/photo-1518173946687-a4c8a383392e?auto=format&fit=crop&w=700&q=85",
+  "https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?auto=format&fit=crop&w=700&q=85",
 ];
 
 const FALLBACK_BACKDROPS = [
   "https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?auto=format&fit=crop&w=1920&q=85",
   "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1920&q=85",
 ];
+
+export function resolveAssetUrl(url?: string | null): string | null {
+  if (!url || !url.trim()) {
+    return null;
+  }
+  const raw = url.trim();
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+  return raw.startsWith("/static") ? `${apiBase}${raw}` : raw;
+}
 
 export function getMovieMeta(movie: Partial<Movie> | null | undefined): MovieMeta {
   if (!movie || !movie.title) {
@@ -118,14 +127,7 @@ export function getMovieMeta(movie: Partial<Movie> | null | undefined): MovieMet
   const posterFallback = FALLBACK_POSTERS[(id - 1) % FALLBACK_POSTERS.length];
   const backdropFallback = FALLBACK_BACKDROPS[(id - 1) % FALLBACK_BACKDROPS.length];
 
-  const apiBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
-  let resolvedPoster = matched?.posterUrl ?? posterFallback;
-  if (movie.poster_url && movie.poster_url.trim()) {
-    const rawPoster = movie.poster_url.trim();
-    resolvedPoster = rawPoster.startsWith("/static")
-      ? `${apiBase}${rawPoster}`
-      : rawPoster;
-  }
+  const resolvedPoster = resolveAssetUrl(movie.poster_url) ?? matched?.posterUrl ?? posterFallback;
 
   return {
     posterUrl: resolvedPoster,

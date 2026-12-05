@@ -8,12 +8,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.booking_admission import BookingAdmissionMiddleware
+from app.api.rate_limit import RateLimiter, RateLimitMiddleware
 from app.api.routes.seat_holds import router as seat_holds_router
 from app.api.routes import (
     analytics_router,
     auth_router,
     bookings_router,
     movies_router,
+    rooms_router,
     showtimes_router,
 )
 from app.core.config import Settings, get_settings
@@ -69,23 +71,92 @@ def _register_exception_handlers(app: FastAPI) -> None:
         return _error_response(400, str(exc))
 
 
+def _build_redis_client(configured_settings: Settings):
+    from redis import Redis
+    from redis.backoff import NoBackoff
+    from redis.retry import Retry
+
+    return Redis.from_url(
+        configured_settings.redis_url,
+        socket_timeout=configured_settings.redis_timeout,
+        socket_connect_timeout=configured_settings.redis_timeout,
+        retry=Retry(NoBackoff(), 0),
+    )
+
+
+def _build_cache_circuit_breaker(configured_settings: Settings):
+    from app.infrastructure.cache.circuit_breaker import CircuitBreaker, CircuitState
+
+    state_codes = {
+        CircuitState.CLOSED: 0,
+        CircuitState.HALF_OPEN: 1,
+        CircuitState.OPEN: 2,
+    }
+    on_state_change = None
+    if configured_settings.metrics_enabled:
+        from app.infrastructure.observability import CACHE_CIRCUIT_STATE, CACHE_CIRCUIT_TRANSITIONS
+
+        CACHE_CIRCUIT_STATE.set(0)
+
+        def record_transition(previous: CircuitState, target: CircuitState) -> None:
+            CACHE_CIRCUIT_TRANSITIONS.labels(previous.value, target.value).inc()
+            CACHE_CIRCUIT_STATE.set(state_codes[target])
+
+        on_state_change = record_transition
+
+    return CircuitBreaker(
+        failure_threshold=configured_settings.cache_circuit_breaker_failure_threshold,
+        recovery_seconds=configured_settings.cache_circuit_breaker_recovery_seconds,
+        on_state_change=on_state_change,
+    )
+
+
+class ApiPrefixMiddleware:
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and not scope.get("root_path") and scope["path"].startswith("/api/"):
+            scope = {**scope, "root_path": "/api"}
+        await self.app(scope, receive, send)
+
+
 def create_app(
     settings: Settings | None = None,
     session_factory: Callable[[], Session] | None = None,
     catalog_cache: CatalogCache | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     configured_settings = settings or get_settings()
     cache = catalog_cache
     if cache is None and configured_settings.catalog_cache_enabled:
-        from redis import Redis
-        from redis.backoff import NoBackoff
-        from redis.retry import Retry
         from app.infrastructure.cache.catalog_cache import RedisCatalogCache
-        cache = RedisCatalogCache(Redis.from_url(
-            configured_settings.redis_url, socket_timeout=configured_settings.redis_timeout,
-            socket_connect_timeout=configured_settings.redis_timeout,
-            retry=Retry(NoBackoff(), 0),
-        ), configured_settings.catalog_cache_namespace, configured_settings.catalog_cache_ttl)
+
+        breaker = (
+            _build_cache_circuit_breaker(configured_settings)
+            if configured_settings.cache_circuit_breaker_enabled
+            else None
+        )
+        cache = RedisCatalogCache(
+            _build_redis_client(configured_settings),
+            configured_settings.catalog_cache_namespace,
+            configured_settings.catalog_cache_ttl,
+            circuit_breaker=breaker,
+        )
+
+    limiter = rate_limiter
+    if limiter is None and configured_settings.rate_limit_enabled:
+        from app.api.rate_limit import RedisRateLimiter
+        from app.infrastructure.cache.circuit_breaker import CircuitBreaker
+
+        limiter = RedisRateLimiter(
+            _build_redis_client(configured_settings),
+            configured_settings.rate_limit_namespace,
+            circuit_breaker=CircuitBreaker(
+                failure_threshold=configured_settings.cache_circuit_breaker_failure_threshold,
+                recovery_seconds=configured_settings.cache_circuit_breaker_recovery_seconds,
+            ),
+        )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -94,6 +165,8 @@ def create_app(
         finally:
             if catalog_cache is None and cache is not None:
                 cache.close()
+            if rate_limiter is None and limiter is not None:
+                limiter.close()
             if session_factory is None:
                 app.state.session_factory.kw["bind"].dispose()
 
@@ -106,10 +179,13 @@ def create_app(
     app.state.settings = configured_settings
     app.state.session_factory = session_factory or build_session_factory(configured_settings)
     app.state.catalog_cache = cache
+    app.state.rate_limiter = limiter
     if configured_settings.booking_max_in_flight_per_worker:
         app.add_middleware(BookingAdmissionMiddleware,
                            limit=configured_settings.booking_max_in_flight_per_worker,
                            metrics=configured_settings.metrics_enabled)
+    if limiter is not None:
+        app.add_middleware(RateLimitMiddleware, limiter=limiter, settings=configured_settings)
     if configured_settings.metrics_enabled:
         from app.infrastructure.observability import MetricsMiddleware, instrument_engine
         engine = getattr(app.state.session_factory, "kw", {}).get("bind")
@@ -122,8 +198,15 @@ def create_app(
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["Idempotency-Replayed"],
+        expose_headers=[
+            "Idempotency-Replayed",
+            "Retry-After",
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-RateLimit-Reset",
+        ],
     )
+    app.add_middleware(ApiPrefixMiddleware)
     from pathlib import Path
     from fastapi.staticfiles import StaticFiles
 
@@ -136,6 +219,7 @@ def create_app(
     app.include_router(analytics_router)
     app.include_router(auth_router)
     app.include_router(movies_router)
+    app.include_router(rooms_router)
     app.include_router(showtimes_router)
     app.include_router(bookings_router)
     app.include_router(seat_holds_router)

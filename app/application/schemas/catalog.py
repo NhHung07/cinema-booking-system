@@ -63,8 +63,19 @@ class SeatResponse(BaseModel):
     seat_number: str
     available: bool
     status: Literal["AVAILABLE", "HELD", "BOOKED"]
+    seat_type: Literal["STANDARD", "VIP"] = "STANDARD"
+    price: int = 90_000
 
 
 class SeatAvailabilityResponse(BaseModel):
     showtime_id: int
+    seat_hold_max_seats: int = Field(ge=1)
     seats: list[SeatResponse]
+
+
+class RoomResponse(BaseModel):
+    room_name: str
+    display_name: str
+    room_type: Literal["STANDARD", "VIP"] | str
+    description: str
+    total_seats: int

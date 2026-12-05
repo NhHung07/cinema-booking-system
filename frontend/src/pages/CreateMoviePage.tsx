@@ -1,4 +1,4 @@
-import { useState, useRef, type FormEvent, type ChangeEvent } from "react";
+import { useEffect, useState, useRef, type FormEvent, type ChangeEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Film,
@@ -17,8 +17,9 @@ import {
 } from "lucide-react";
 
 import { createMovie, uploadMovieImage } from "../api/movieApi";
-import { createShowtime } from "../api/showtimeApi";
+import { createShowtime, getRooms } from "../api/showtimeApi";
 import { getApiErrorMessage } from "../api/errors";
+import type { CinemaRoom } from "../types/showtime";
 
 export function CreateMoviePage() {
   const navigate = useNavigate();
@@ -37,7 +38,8 @@ export function CreateMoviePage() {
 
   // Quản lý thêm suất chiếu đầu tiên
   const [addInitialShowtime, setAddInitialShowtime] = useState(true);
-  const [roomName, setRoomName] = useState("ROOM_1");
+  const [rooms, setRooms] = useState<CinemaRoom[]>([]);
+  const [roomName, setRoomName] = useState("");
   const [showtimeDate, setShowtimeDate] = useState(() => {
     const tmr = new Date();
     tmr.setDate(tmr.getDate() + 1);
@@ -49,6 +51,19 @@ export function CreateMoviePage() {
 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    void getRooms()
+      .then((list) => {
+        setRooms(list);
+        if (list.length > 0) {
+          setRoomName((current) => current || list[0].room_name);
+        }
+      })
+      .catch(() => {
+        // Admin still sees error if showtime submission fails without rooms.
+      });
+  }, []);
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -103,8 +118,8 @@ export function CreateMoviePage() {
       return;
     }
 
-    if (addInitialShowtime && !showtimeDate) {
-      setError("Vui lòng chọn thời gian bắt đầu cho suất chiếu.");
+    if (addInitialShowtime && (!roomName || !showtimeDate)) {
+      setError("Vui lòng chọn phòng chiếu và thời gian bắt đầu cho suất chiếu.");
       return;
     }
 
@@ -145,6 +160,7 @@ export function CreateMoviePage() {
       }
 
       // 3. Tạo suất chiếu đầu tiên nếu có chọn
+      let showtimeWarning: string | undefined;
       if (addInitialShowtime && showtimeDate && createdMovieId) {
         try {
           const isoStartTime = new Date(showtimeDate).toISOString();
@@ -154,12 +170,13 @@ export function CreateMoviePage() {
             start_time: isoStartTime,
           });
         } catch (stErr) {
-          console.warn("Lỗi khi tạo suất chiếu đầu tiên:", stErr);
+          showtimeWarning = getApiErrorMessage(stErr, "Không thể tạo suất chiếu đầu tiên.");
         }
       }
 
       navigate(`/movies/${createdMovieId}`, {
         replace: true,
+        state: showtimeWarning ? { showtimeError: showtimeWarning } : undefined,
       });
     } catch (err) {
       setError(getApiErrorMessage(err, "Đã xảy ra lỗi không xác định khi lưu thông tin phim."));
@@ -455,12 +472,17 @@ export function CreateMoviePage() {
                         fontSize: "0.95rem",
                       }}
                     >
-                      <option value="ROOM_1" style={{ background: "#1e293b" }}>
-                        Phòng 1 (ROOM_1 - Standard)
-                      </option>
-                      <option value="ROOM_2" style={{ background: "#1e293b" }}>
-                        Phòng 2 (ROOM_2 - VIP)
-                      </option>
+                      {rooms.length === 0 ? (
+                        <option value="" style={{ background: "#1e293b" }}>
+                          Đang tải danh sách phòng...
+                        </option>
+                      ) : (
+                        rooms.map((room) => (
+                          <option key={room.room_name} value={room.room_name} style={{ background: "#1e293b" }}>
+                            {room.display_name} ({room.total_seats} ghế)
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                 </div>

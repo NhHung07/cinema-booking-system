@@ -1,5 +1,7 @@
 import axios, { type InternalAxiosRequestConfig } from "axios";
 
+import { attachRetryInterceptor } from "./retry";
+
 export const TOKEN_STORAGE_KEY = "cinema_access_token";
 
 const api = axios.create({
@@ -16,6 +18,8 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   }
   return config;
 });
+
+attachRetryInterceptor(api);
 
 api.interceptors.response.use(
   (response) => response,

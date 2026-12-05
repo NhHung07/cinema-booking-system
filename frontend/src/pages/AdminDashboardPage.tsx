@@ -17,11 +17,15 @@ import {
 } from "lucide-react";
 
 import { getAnalyticsOverview } from "../api/analyticsApi";
+import { getRooms } from "../api/showtimeApi";
 import type { AnalyticsOverviewResponse, RevenueTimelinePoint } from "../types/analytics";
+import type { CinemaRoom } from "../types/showtime";
 import { formatCurrency, formatDate, formatDateTime } from "../utils/date";
+import { resolveAssetUrl } from "../utils/movieMeta";
 
 export function AdminDashboardPage() {
   const [data, setData] = useState<AnalyticsOverviewResponse | null>(null);
+  const [rooms, setRooms] = useState<CinemaRoom[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [daysFilter, setDaysFilter] = useState<number>(7);
@@ -42,6 +46,14 @@ export function AdminDashboardPage() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    void getRooms()
+      .then(setRooms)
+      .catch(() => {
+        // Fallback to room names present in analytics payload if rooms list fails.
+      });
+  }, []);
 
   useEffect(() => {
     fetchAnalytics(daysFilter);
@@ -130,22 +142,25 @@ export function AdminDashboardPage() {
     };
   }, [data, activeTab]);
 
-  // Phân tích so sánh 2 phòng
+  const roomsMap = useMemo(
+    () => new Map(rooms.map((room) => [room.room_name, room])),
+    [rooms]
+  );
+
+  // Phân tích so sánh hiệu suất giữa các phòng chiếu
   const roomComparisonText = useMemo(() => {
     if (!data?.room_occupancy || data.room_occupancy.length < 2) return null;
-    const r1 = data.room_occupancy.find((r) => r.room_name === "ROOM_1");
-    const r2 = data.room_occupancy.find((r) => r.room_name === "ROOM_2");
-    if (!r1 || !r2) return null;
-
-    if (r2.occupancy_rate > r1.occupancy_rate) {
-      const diff = (r2.occupancy_rate - r1.occupancy_rate).toFixed(1);
-      return `Phòng VIP (ROOM_2) đang dẫn đầu với tỷ lệ lấp đầy cao hơn ${diff}% so với phòng tiêu chuẩn.`;
-    } else if (r1.occupancy_rate > r2.occupancy_rate) {
-      const diff = (r1.occupancy_rate - r2.occupancy_rate).toFixed(1);
-      return `Phòng tiêu chuẩn (ROOM_1) có tỷ lệ lấp đầy cao hơn ${diff}% so với phòng VIP.`;
+    const sorted = [...data.room_occupancy].sort((a, b) => b.occupancy_rate - a.occupancy_rate);
+    const highest = sorted[0];
+    const lowest = sorted[sorted.length - 1];
+    if (highest.occupancy_rate === lowest.occupancy_rate) {
+      return "Các phòng chiếu đang có tỷ lệ lấp đầy cân bằng nhau.";
     }
-    return "Cả 2 phòng chiếu đang có tỷ lệ lấp đầy cân bằng nhau.";
-  }, [data]);
+    const diff = (highest.occupancy_rate - lowest.occupancy_rate).toFixed(1);
+    const highName = roomsMap.get(highest.room_name)?.display_name ?? highest.room_name;
+    const lowName = roomsMap.get(lowest.room_name)?.display_name ?? lowest.room_name;
+    return `${highName} đang dẫn đầu với tỷ lệ lấp đầy cao hơn ${diff}% so với ${lowName}.`;
+  }, [data, roomsMap]);
 
   return (
     <div className="analytics-page">
@@ -553,9 +568,9 @@ export function AdminDashboardPage() {
                       <div className={`rank-badge ${rankClass}`}>{idx + 1}</div>
 
                       <div className="movie-thumb">
-                        {movie.poster_url ? (
+                        {resolveAssetUrl(movie.poster_url) ? (
                           <img
-                            src={movie.poster_url}
+                            src={resolveAssetUrl(movie.poster_url) ?? undefined}
                             alt={movie.title}
                             className="movie-thumb__img"
                           />
@@ -614,11 +629,10 @@ export function AdminDashboardPage() {
 
           <div className="rooms-container">
             {data?.room_occupancy.map((room) => {
-              const isVip = room.room_name === "ROOM_2";
-              const roomTitle = isVip ? "Phòng 2 (ROOM_2 - VIP)" : "Phòng 1 (ROOM_1 - Standard)";
-              const roomDesc = isVip
-                ? "Không gian sang trọng, ghế bọc da cao cấp"
-                : "Phòng chiếu rộng rãi tiêu chuẩn âm thanh vòm";
+              const meta = roomsMap.get(room.room_name);
+              const isVip = meta ? meta.room_type === "VIP" : room.room_name.toUpperCase().includes("VIP");
+              const roomTitle = meta?.display_name ?? `Phòng ${room.room_name}`;
+              const roomDesc = meta?.description ?? `Quy mô ${room.total_seats} ghế/suất`;
 
               return (
                 <div key={room.room_name} className="room-gauge-card">

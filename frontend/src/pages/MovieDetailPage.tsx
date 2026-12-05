@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Calendar,
@@ -22,6 +22,7 @@ import { deleteMovie, getMovieById } from "../api/movieApi";
 import {
   createShowtime,
   deleteShowtime,
+  getRooms,
   getShowtimes,
   updateShowtime,
 } from "../api/showtimeApi";
@@ -30,7 +31,7 @@ import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
 import { useAuth } from "../context/AuthContext";
 import type { Movie } from "../types/movie";
-import type { Showtime } from "../types/showtime";
+import type { CinemaRoom, Showtime } from "../types/showtime";
 import {
   calculateEndTime,
   formatDate,
@@ -42,20 +43,28 @@ import { getMovieMeta } from "../utils/movieMeta";
 
 export function MovieDetailPage() {
   const { isAdmin } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const { movieId: movieIdParam } = useParams();
   const movieId = Number(movieIdParam);
 
   const [movie, setMovie] = useState<Movie | null>(null);
   const [showtimes, setShowtimes] = useState<Showtime[]>([]);
+  const [rooms, setRooms] = useState<CinemaRoom[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(() => {
+    const initialErr = (location.state as { showtimeError?: string } | null)?.showtimeError;
+    return initialErr
+      ? `Đã tạo phim thành công, nhưng chưa tạo được suất chiếu đầu tiên: ${initialErr}`
+      : null;
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [selectedDateKey, setSelectedDateKey] = useState<string>("ALL");
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // State cho modal thêm suất chiếu mới của Admin
   const [showAddModal, setShowAddModal] = useState(false);
-  const [newRoomName, setNewRoomName] = useState("ROOM_1");
+  const [newRoomName, setNewRoomName] = useState("");
   const [newStartTime, setNewStartTime] = useState(() => {
     const tmr = new Date();
     tmr.setDate(tmr.getDate() + 1);
@@ -92,6 +101,8 @@ export function MovieDetailPage() {
     }
     setError(null);
     setIsLoading(true);
+    setSelectedDateKey("ALL");
+    setNowMs(Date.now());
     try {
       const [movieData, showtimeData] = await Promise.all([
         getMovieById(movieId),
@@ -225,12 +236,41 @@ export function MovieDetailPage() {
     void loadMovieDetail();
   }, [movieIdParam]);
 
+  useEffect(() => {
+    if (!isAdmin) return;
+    void getRooms()
+      .then((list) => {
+        setRooms(list);
+        if (list.length > 0) {
+          setNewRoomName((current) => current || list[0].room_name);
+          setEditRoomName((current) => current || list[0].room_name);
+        }
+      })
+      .catch(() => {
+        // Keep current selection; backend still validates room on submit.
+      });
+  }, [isAdmin]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const meta = movie ? getMovieMeta(movie) : null;
+
+  // Khách hàng chỉ thấy các suất chiếu chưa bắt đầu; Admin xem được toàn bộ để quản lý.
+  const visibleShowtimes = useMemo(() => {
+    if (isAdmin) return showtimes;
+    return showtimes.filter((st) => {
+      const startMs = Date.parse(st.start_time);
+      return Number.isNaN(startMs) || startMs > nowMs;
+    });
+  }, [showtimes, isAdmin, nowMs]);
 
   // Gom nhóm các lịch chiếu theo ngày địa phương (YYYY-MM-DD)
   const showtimesByDate = useMemo(() => {
     const map = new Map<string, Showtime[]>();
-    for (const st of showtimes) {
+    for (const st of visibleShowtimes) {
       let dateKey = st.start_time.split("T")[0];
       try {
         const d = new Date(st.start_time);
@@ -246,24 +286,34 @@ export function MovieDetailPage() {
       map.set(dateKey, list);
     }
     return map;
-  }, [showtimes]);
+  }, [visibleShowtimes]);
 
   // Danh sách ngày duy nhất đã sắp xếp
   const availableDates = useMemo(() => {
     return Array.from(showtimesByDate.keys()).sort();
   }, [showtimesByDate]);
 
-  // Thiết lập ngày mặc định được chọn
+  // Mặc định chọn ngày sắp chiếu gần nhất thay vì ngày quá khứ
   useEffect(() => {
-    if (availableDates.length > 0 && selectedDateKey === "ALL") {
-      setSelectedDateKey(availableDates[0]);
+    if (availableDates.length === 0) {
+      if (selectedDateKey !== "ALL") setSelectedDateKey("ALL");
+      return;
     }
-  }, [availableDates, selectedDateKey]);
+    if (selectedDateKey === "ALL" || !availableDates.includes(selectedDateKey)) {
+      const firstUpcomingDate = availableDates.find((dateStr) =>
+        (showtimesByDate.get(dateStr) ?? []).some((st) => {
+          const startMs = Date.parse(st.start_time);
+          return Number.isNaN(startMs) || startMs > nowMs;
+        })
+      );
+      setSelectedDateKey(firstUpcomingDate ?? availableDates[availableDates.length - 1]);
+    }
+  }, [availableDates, selectedDateKey, showtimesByDate, nowMs]);
 
   const displayedShowtimes = useMemo(() => {
-    if (selectedDateKey === "ALL") return showtimes;
+    if (selectedDateKey === "ALL") return visibleShowtimes;
     return showtimesByDate.get(selectedDateKey) ?? [];
-  }, [selectedDateKey, showtimes, showtimesByDate]);
+  }, [selectedDateKey, visibleShowtimes, showtimesByDate]);
 
   if (isLoading) {
     return <Loading message="Đang tải thông tin phim & suất chiếu..." />;
@@ -442,12 +492,14 @@ export function MovieDetailPage() {
           ) : null}
         </div>
 
-        {showtimes.length === 0 ? (
+        {visibleShowtimes.length === 0 ? (
           <div className="empty-state">
             <Film size={44} className="empty-icon" />
-            <p className="empty-state__title">Chưa có suất chiếu</p>
+            <p className="empty-state__title">
+              {showtimes.length === 0 ? "Chưa có suất chiếu" : "Chưa có suất chiếu sắp tới"}
+            </p>
             <p className="muted">
-              Phim hiện đang được cập nhật lịch chiếu. Vui lòng quay lại sau!
+              Phim hiện đang được cập nhật lịch chiếu mới. Vui lòng quay lại sau!
             </p>
           </div>
         ) : (
@@ -480,6 +532,8 @@ export function MovieDetailPage() {
                   showtime.start_time,
                   movie.duration_minutes
                 );
+                const startMs = Date.parse(showtime.start_time);
+                const isPastShowtime = !Number.isNaN(startMs) && startMs <= nowMs;
 
                 return (
                   <article className="showtime-card-v2" key={showtime.id}>
@@ -488,7 +542,9 @@ export function MovieDetailPage() {
                         <MapPin size={14} />
                         <span>Phòng {showtime.room_name}</span>
                       </span>
-                      <span className="format-sub-badge">2D Phụ đề</span>
+                      <span className="format-sub-badge">
+                        {isPastShowtime ? "Đã chiếu" : "2D Phụ đề"}
+                      </span>
                       {isAdmin ? (
                         <div style={{ display: "flex", gap: "0.25rem", marginLeft: "auto" }}>
                           <button
@@ -606,28 +662,34 @@ export function MovieDetailPage() {
                   <span className="input-icon">
                     <MapPin size={18} />
                   </span>
-                  <select
-                    id="modal-room"
-                    value={newRoomName}
-                    onChange={(e) => setNewRoomName(e.target.value)}
-                    style={{
-                      width: "100%",
-                      background: "transparent",
-                      border: "none",
-                      color: "var(--text-main)",
-                      outline: "none",
-                      padding: "0.6rem 0.5rem",
-                      fontFamily: "inherit",
-                      fontSize: "0.95rem",
-                    }}
-                  >
-                    <option value="ROOM_1" style={{ background: "#1e293b" }}>
-                      Phòng 1 (ROOM_1 - Standard 15 ghế)
-                    </option>
-                    <option value="ROOM_2" style={{ background: "#1e293b" }}>
-                      Phòng 2 (ROOM_2 - VIP 15 ghế)
-                    </option>
-                  </select>
+                    <select
+                      id="modal-room"
+                      value={newRoomName}
+                      onChange={(e) => setNewRoomName(e.target.value)}
+                      required
+                      style={{
+                        width: "100%",
+                        background: "transparent",
+                        border: "none",
+                        color: "var(--text-main)",
+                        outline: "none",
+                        padding: "0.6rem 0.5rem",
+                        fontFamily: "inherit",
+                        fontSize: "0.95rem",
+                      }}
+                    >
+                      {rooms.length === 0 ? (
+                        <option value="" style={{ background: "#1e293b" }}>
+                          Đang tải danh sách phòng...
+                        </option>
+                      ) : (
+                        rooms.map((room) => (
+                          <option key={room.room_name} value={room.room_name} style={{ background: "#1e293b" }}>
+                            {room.display_name} ({room.total_seats} ghế)
+                          </option>
+                        ))
+                      )}
+                    </select>
                 </div>
               </div>
 
@@ -746,28 +808,34 @@ export function MovieDetailPage() {
                   <span className="input-icon">
                     <MapPin size={18} />
                   </span>
-                  <select
-                    id="edit-modal-room"
-                    value={editRoomName}
-                    onChange={(e) => setEditRoomName(e.target.value)}
-                    style={{
-                      width: "100%",
-                      background: "transparent",
-                      border: "none",
-                      color: "var(--text-main)",
-                      outline: "none",
-                      padding: "0.6rem 0.5rem",
-                      fontFamily: "inherit",
-                      fontSize: "0.95rem",
-                    }}
-                  >
-                    <option value="ROOM_1" style={{ background: "#1e293b" }}>
-                      Phòng 1 (ROOM_1 - Standard 15 ghế)
-                    </option>
-                    <option value="ROOM_2" style={{ background: "#1e293b" }}>
-                      Phòng 2 (ROOM_2 - VIP 15 ghế)
-                    </option>
-                  </select>
+                    <select
+                      id="edit-modal-room"
+                      value={editRoomName}
+                      onChange={(e) => setEditRoomName(e.target.value)}
+                      required
+                      style={{
+                        width: "100%",
+                        background: "transparent",
+                        border: "none",
+                        color: "var(--text-main)",
+                        outline: "none",
+                        padding: "0.6rem 0.5rem",
+                        fontFamily: "inherit",
+                        fontSize: "0.95rem",
+                      }}
+                    >
+                      {rooms.length === 0 ? (
+                        <option value={editRoomName} style={{ background: "#1e293b" }}>
+                          {editRoomName}
+                        </option>
+                      ) : (
+                        rooms.map((room) => (
+                          <option key={room.room_name} value={room.room_name} style={{ background: "#1e293b" }}>
+                            {room.display_name} ({room.total_seats} ghế)
+                          </option>
+                        ))
+                      )}
+                    </select>
                 </div>
               </div>
 

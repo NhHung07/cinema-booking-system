@@ -41,4 +41,7 @@ def to_booking(model: BookingModel) -> Booking:
         status=BookingStatus(model.status),
         created_at=model.created_at,
         seat_ids=[item.seat_id for item in model.booking_seats],
+        seat_labels_snapshot=list(model.seat_labels_snapshot) if model.seat_labels_snapshot is not None else None,
+        seats_count_snapshot=model.seats_count_snapshot,
+        total_amount_snapshot=model.total_amount_snapshot,
     )

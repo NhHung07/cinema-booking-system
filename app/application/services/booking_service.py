@@ -5,22 +5,25 @@ from datetime import UTC, datetime
 from app.application.schemas.booking import BookingResponse
 from app.core.exceptions import (
     BookingNotFoundError,
-    InvalidBookingError,
     IdempotencyKeyConflictError,
+    InvalidBookingError,
     SeatDoesNotBelongToRoomError,
     SeatHoldConflictError,
     SeatNotFoundError,
     ShowtimeNotFoundError,
     UnauthorizedBookingAccessError,
 )
-from app.domain.entities.booking import Booking, BookingStatus
+from app.domain.entities.booking import Booking, BookingDetails, BookingStatus
+from app.domain.entities.seat import Seat
 from app.domain.entities.showtime import Showtime
 from app.domain.repositories.unit_of_work import UnitOfWork
+from app.domain.services.pricing import calculate_seats_snapshot
 
 
 class BookingService:
     def __init__(self, unit_of_work: UnitOfWork) -> None:
         self._unit_of_work = unit_of_work
+
     # Quy trinh dat ve, giu ghe
     def create_booking(self, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
         self._validate_seat_ids(seat_ids)
@@ -58,10 +61,10 @@ class BookingService:
         showtime = BookingService.lock_showtime(uow, showtime_id)
         uow.seat_holds.lock_seats(showtime_id, seat_ids)
         now = uow.seat_holds.now()
-        BookingService.validate_selection(uow, showtime, seat_ids, now)
+        seats = BookingService.validate_and_load_seats(uow, showtime, seat_ids, now)
         if uow.seat_holds.active_seat_ids(showtime_id, now, seat_ids):
             raise SeatHoldConflictError("seats_unavailable", "Một hoặc nhiều ghế đang được giữ")
-        return BookingService.persist_booking(uow, user_id, showtime_id, seat_ids)
+        return BookingService.persist_booking(uow, user_id, showtime_id, seat_ids, seats=seats)
 
     @staticmethod
     def lock_showtime(uow: UnitOfWork, showtime_id: int) -> Showtime:
@@ -76,7 +79,9 @@ class BookingService:
         return start if start.tzinfo is not None else start.replace(tzinfo=UTC)
 
     @staticmethod
-    def validate_selection(uow: UnitOfWork, showtime: Showtime, seat_ids: list[int], now: datetime) -> None:
+    def validate_and_load_seats(
+        uow: UnitOfWork, showtime: Showtime, seat_ids: list[int], now: datetime
+    ) -> list[Seat]:
         if BookingService.showtime_start(showtime) <= now:
             raise InvalidBookingError("Cannot book tickets for an ended or ongoing showtime")
 
@@ -85,10 +90,33 @@ class BookingService:
             raise SeatNotFoundError("One or more seats were not found")
         if any(seat.room_name != showtime.room_name for seat in seats):
             raise SeatDoesNotBelongToRoomError("Every seat must belong to the showtime room")
+        return seats
 
     @staticmethod
-    def persist_booking(uow: UnitOfWork, user_id: int, showtime_id: int, seat_ids: list[int]) -> Booking:
-        booking = uow.bookings.add(Booking(id=None, user_id=user_id, showtime_id=showtime_id))
+    def validate_selection(uow: UnitOfWork, showtime: Showtime, seat_ids: list[int], now: datetime) -> None:
+        BookingService.validate_and_load_seats(uow, showtime, seat_ids, now)
+
+    @staticmethod
+    def persist_booking(
+        uow: UnitOfWork,
+        user_id: int,
+        showtime_id: int,
+        seat_ids: list[int],
+        *,
+        seats: list[Seat] | None = None,
+    ) -> Booking:
+        resolved_seats = seats if seats is not None else uow.seats.get_by_ids(seat_ids)
+        labels, count, total_amount = calculate_seats_snapshot(resolved_seats)
+        booking = uow.bookings.add(
+            Booking(
+                id=None,
+                user_id=user_id,
+                showtime_id=showtime_id,
+                seat_labels_snapshot=labels,
+                seats_count_snapshot=count,
+                total_amount_snapshot=total_amount,
+            )
+        )
         if booking.id is None:
             raise InvalidBookingError("Booking repository did not assign an identifier")
         # PostgreSQL's unique constraint arbitrates competing claims on the same seat.
@@ -99,25 +127,33 @@ class BookingService:
     def get_user_bookings(self, user_id: int) -> list[Booking]:
         with self._unit_of_work as uow:
             return uow.bookings.list_by_user_id(user_id)
+
+    def get_user_booking_details(self, user_id: int) -> list[BookingDetails]:
+        with self._unit_of_work as uow:
+            return uow.bookings.list_details_by_user_id(user_id)
+
     # Lay thong tin ve
     def get_booking(self, user_id: int, booking_id: int) -> Booking:
         with self._unit_of_work as uow:
             booking = uow.bookings.get_by_id(booking_id)
-            self._ensure_owner(booking, user_id) # Kiem tra quyen truy cap
+            self._ensure_owner(booking, user_id)  # Kiem tra quyen truy cap
             return booking
+
     # Huy dat ve
     def cancel_booking(self, user_id: int, booking_id: int) -> Booking:
         with self._unit_of_work as uow:
             booking = uow.bookings.get_by_id(booking_id)
             self._ensure_owner(booking, user_id)
             assert booking is not None  # thu hẹp (narrow) kiểu optional sau _ensure_owner
-            self.lock_showtime(uow, booking.showtime_id)
+            showtime = self.lock_showtime(uow, booking.showtime_id)
             uow.seat_holds.lock_seats(booking.showtime_id, booking.seat_ids)
             booking = uow.bookings.get_by_id(booking_id)
             self._ensure_owner(booking, user_id)
             assert booking is not None
             if booking.status == BookingStatus.CANCELLED:
                 return booking
+            if self.showtime_start(showtime) <= uow.seat_holds.now():
+                raise InvalidBookingError("Không thể hủy vé cho suất chiếu đã bắt đầu hoặc đã kết thúc")
             uow.bookings.cancel_and_release_seats(booking)
             uow.commit()
             booking.status = BookingStatus.CANCELLED

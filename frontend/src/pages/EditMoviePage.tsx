@@ -18,6 +18,7 @@ import { getMovieById, updateMovie, uploadMovieImage } from "../api/movieApi";
 import { getApiErrorMessage } from "../api/errors";
 import { Loading } from "../components/Loading";
 import { ErrorMessage } from "../components/ErrorMessage";
+import { resolveAssetUrl } from "../utils/movieMeta";
 import type { Movie } from "../types/movie";
 
 export function EditMoviePage() {
@@ -59,7 +60,7 @@ export function EditMoviePage() {
       setReleaseDate(movie.release_date);
       if (movie.poster_url) {
         setPosterUrlInput(movie.poster_url);
-        setPosterPreview(movie.poster_url);
+        setPosterPreview(resolveAssetUrl(movie.poster_url));
       }
     } catch (err) {
       setLoadError(getApiErrorMessage(err, "Không thể tải thông tin bộ phim để chỉnh sửa."));
@@ -310,12 +311,13 @@ export function EditMoviePage() {
                     - Hoặc dán trực tiếp đường dẫn URL ảnh -
                   </div>
                   <input
-                    type="url"
+                    type="text"
                     value={posterUrlInput}
                     onChange={(e) => {
                       setPosterUrlInput(e.target.value);
-                      if (e.target.value.trim().startsWith("http")) {
-                        setPosterPreview(e.target.value.trim());
+                      const trimmed = e.target.value.trim();
+                      if (trimmed.startsWith("http") || trimmed.startsWith("/static")) {
+                        setPosterPreview(resolveAssetUrl(trimmed));
                       }
                     }}
                     placeholder="https://example.com/poster.jpg"

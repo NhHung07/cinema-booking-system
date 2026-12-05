@@ -1,10 +1,16 @@
 import api from "./axios";
 import type {
+  CinemaRoom,
   CreateShowtimePayload,
   SeatAvailability,
   Showtime,
   UpdateShowtimePayload,
 } from "../types/showtime";
+
+export async function getRooms(): Promise<CinemaRoom[]> {
+  const response = await api.get<CinemaRoom[]>("/rooms");
+  return response.data;
+}
 
 export async function getShowtimes(movieId?: number): Promise<Showtime[]> {
   const response = await api.get<Showtime[]>("/showtimes", {

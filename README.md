@@ -71,11 +71,17 @@ Toàn bộ tài liệu chuyên sâu theo từng chủ đề được tổ chức
 
 ### Cách 1: Sử dụng Script 1-Click (Khuyến nghị)
 
-Chạy script khởi động để tự động dựng PostgreSQL, áp dụng migration, nạp dữ liệu mẫu và chạy Frontend + Backend:
+Tạo `.env` từ `.env.example`, sau đó điền `POSTGRES_PASSWORD` và `JWT_SECRET_KEY` bằng hai giá trị ngẫu nhiên riêng. Có thể tạo mỗi giá trị bằng `openssl rand -hex 32`. Nếu đã có volume PostgreSQL, dùng mật khẩu hiện tại của role `postgres`.
 
 ```bash
 chmod +x start.sh stop.sh
 ./start.sh
+```
+
+Nạp dữ liệu mẫu khi cần demo:
+
+```bash
+docker compose -p cinema exec api python scripts/seed.py
 ```
 
 Dừng toàn bộ hệ thống:
@@ -86,18 +92,18 @@ Dừng toàn bộ hệ thống:
 ### Cách 2: Sử dụng Docker Compose
 
 ```bash
-# Khởi chạy PostgreSQL và API
-docker compose up --build -d
+# Khởi chạy PostgreSQL, API và frontend
+docker compose up --build -d --wait
 
-# Nạp dữ liệu mẫu ban đầu
+# Tùy chọn cho môi trường demo
 docker compose exec api python scripts/seed.py
 ```
 
 ### 🌐 Các cổng dịch vụ sau khi khởi động:
 - **Giao diện đặt vé (Frontend):** <http://localhost:5173>
-- **Tài liệu API tương tác (Swagger UI):** <http://localhost:8000/docs>
+- **Tài liệu API tương tác (Swagger UI):** <http://localhost:5173/api/docs> hoặc <http://localhost:8000/docs>
 - **Tài liệu API chuẩn ReDoc:** <http://localhost:8000/redoc>
-- **Cơ sở dữ liệu PostgreSQL:** `localhost:5432` (user/pass: `postgres`/`postgres`, db: `cinema`)
+- **Cơ sở dữ liệu PostgreSQL:** Truy cập trong mạng Compose hoặc dùng `docker compose exec postgres psql -U postgres -d cinema`. Thêm `-p cinema` khi khởi động bằng `./start.sh`.
 
 > 💡 Xem hướng dẫn chi tiết cách thiết lập môi trường phát triển cục bộ (Local Python virtualenv & Node.js) tại [docs/setup.md](./docs/setup.md).
 

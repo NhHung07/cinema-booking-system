@@ -22,6 +22,14 @@ class DictionaryRedis:
     def set(self, key, value, ex):
         self.data[key] = value
 
+    def delete(self, *keys):
+        for key in keys:
+            self.data.pop(key, None)
+
+    def scan_iter(self, match=None):
+        import fnmatch
+        return [key for key in list(self.data) if match is None or fnmatch.fnmatch(key, match)]
+
     def close(self):
         pass
 
@@ -120,3 +128,61 @@ def test_cache_connection_errors_and_corrupt_payloads_fall_back_to_database(app_
     assert client.get("/movies").json()[0]["title"] == "Phim"
     assert len(queries) == 1
     assert client.get("/ready").status_code == 200
+
+
+def test_mutations_invalidate_cached_movies_and_showtimes(app_with_cache):
+    from datetime import timedelta
+    from app.core.security import create_access_token
+    from app.infrastructure.database.models import SeatModel, UserModel
+
+    client, queries, factory = app_with_cache
+    with factory() as session:
+        admin = UserModel(email="cache-admin@example.test", password_hash="x", full_name="Admin", role="admin")
+        session.add_all([admin, SeatModel(room_name="R1", row="A", number=1)])
+        session.commit()
+        admin_id = admin.id
+    headers = {"Authorization": "Bearer " + create_access_token(admin_id, client.app.state.settings)}
+
+    assert len(client.get("/movies").json()) == 1
+    assert client.get("/movies/1").json()["title"] == "Phim"
+    assert len(client.get("/showtimes?movie_id=1").json()) == 1
+
+    created_movie = client.post(
+        "/movies",
+        json={
+            "title": "Phim Mới",
+            "description": "Mô tả",
+            "duration_minutes": 100,
+            "release_date": "2030-01-02",
+        },
+        headers=headers,
+    )
+    assert created_movie.status_code == 201
+    assert len(client.get("/movies").json()) == 2
+
+    updated_movie = client.put(
+        "/movies/1",
+        json={
+            "title": "Phim Đã Sửa",
+            "description": "Mô tả",
+            "duration_minutes": 120,
+            "release_date": "2030-01-01",
+        },
+        headers=headers,
+    )
+    assert updated_movie.status_code == 200
+    assert client.get("/movies/1").json()["title"] == "Phim Đã Sửa"
+
+    future_start = (datetime.now(UTC) + timedelta(days=5)).isoformat()
+    created_st = client.post(
+        "/showtimes",
+        json={"movie_id": 1, "room_name": "R1", "start_time": future_start},
+        headers=headers,
+    )
+    assert created_st.status_code == 201
+    assert len(client.get("/showtimes?movie_id=1").json()) == 2
+
+    assert client.delete(f"/showtimes/{created_st.json()['id']}", headers=headers).status_code == 200
+    queries.clear()
+    assert len(client.get("/showtimes?movie_id=1").json()) == 1
+    assert len(queries) >= 1

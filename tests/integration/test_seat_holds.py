@@ -20,6 +20,18 @@ def hold_headers(session_factory, email, role="user"):
     return {"Authorization": f"Bearer {create_access_token(user_id, config)}"}
 
 
+def test_seat_map_reports_the_configured_hold_limit(client, catalog, session_factory, monkeypatch):
+    monkeypatch.setattr(client.app.state.settings, "seat_hold_max_seats", 1)
+    showtime_id = catalog["showtime_id"]
+    availability = client.get(f"/showtimes/{showtime_id}/seats").json()
+    assert availability["seat_hold_max_seats"] == 1
+
+    headers = hold_headers(session_factory, "limited-hold@example.test")
+    payload = {"showtime_id": showtime_id, "seat_ids": [catalog["seat_1"], catalog["seat_2"]]}
+    assert client.post("/seat-holds", headers=headers, json=payload).status_code == 422
+    assert client.post("/seat-holds", headers=headers, json=payload | {"seat_ids": [catalog["seat_1"]]}).status_code == 201
+
+
 def test_hold_prevents_direct_booking_and_replays_confirmation(client, catalog, session_factory):
     first = hold_headers(session_factory, "holder@example.test")
     second = hold_headers(session_factory, "other@example.test")

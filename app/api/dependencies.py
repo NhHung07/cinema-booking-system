@@ -15,6 +15,7 @@ from app.core.config import Settings
 from app.core.exceptions import AdminAccessRequiredError, AdminBookingForbiddenError, InvalidTokenError
 from app.core.security import decode_access_token
 from app.domain.entities.user import User
+from app.infrastructure.repositories.sqlalchemy_analytics_repository import SQLAlchemyAnalyticsRepository
 from app.infrastructure.repositories.sqlalchemy_unit_of_work import SQLAlchemyUnitOfWork
 from app.infrastructure.repositories.sqlalchemy_user_repository import SQLAlchemyUserRepository
 from app.infrastructure.observability import booking_scope, booking_stage
@@ -68,7 +69,7 @@ def get_seat_hold_service(
 def get_analytics_service(
     session: Annotated[Session, Depends(get_session)],
 ) -> AnalyticsService:
-    return AnalyticsService(session)
+    return AnalyticsService(SQLAlchemyAnalyticsRepository(session))
 
 
 

@@ -15,33 +15,17 @@ import {
 
 import { cancelBooking, getMyBookings } from "../api/bookingApi";
 import { getApiErrorMessage } from "../api/errors";
-import { getMovies } from "../api/movieApi";
-import { getShowtimes, getShowtimeSeats } from "../api/showtimeApi";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { Loading } from "../components/Loading";
 import { useAuth } from "../context/AuthContext";
 import type { Booking } from "../types/booking";
-import type { Movie } from "../types/movie";
-import type { Seat, Showtime } from "../types/showtime";
 import { formatCurrency, formatDateTime } from "../utils/date";
-import { getMovieMeta, getSeatPrice } from "../utils/movieMeta";
-
-interface ResolvedBooking {
-  booking: Booking;
-  movie?: Movie;
-  showtime?: Showtime;
-  seatLabels: string[];
-  totalPrice: number;
-}
+import { getMovieMeta } from "../utils/movieMeta";
 
 export function MyBookingsPage() {
   const { isAdmin } = useAuth();
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [moviesMap, setMoviesMap] = useState<Map<number, Movie>>(new Map());
-  const [showtimesMap, setShowtimesMap] = useState<Map<number, Showtime>>(new Map());
-  const [seatsMapByShowtime, setSeatsMapByShowtime] = useState<
-    Map<number, Map<number, Seat>>
-  >(new Map());
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
@@ -53,50 +37,15 @@ export function MyBookingsPage() {
   const [isCancelling, setIsCancelling] = useState(false);
 
   // State của tab bộ lọc
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "CONFIRMED" | "CANCELLED">(
-    "ALL"
-  );
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "CONFIRMED" | "CANCELLED">("ALL");
 
   async function loadData() {
     setError(null);
     setIsLoading(true);
+    setNowMs(Date.now());
     try {
-      const [bookingsData, moviesData, showtimesData] = await Promise.all([
-        getMyBookings(),
-        getMovies(),
-        getShowtimes(),
-      ]);
-
+      const bookingsData = await getMyBookings();
       setBookings(bookingsData);
-
-      const mMap = new Map<number, Movie>();
-      moviesData.forEach((m) => mMap.set(m.id, m));
-      setMoviesMap(mMap);
-
-      const stMap = new Map<number, Showtime>();
-      showtimesData.forEach((st) => stMap.set(st.id, st));
-      setShowtimesMap(stMap);
-
-      // Lấy sơ đồ ghế cho từng lịch chiếu duy nhất trong danh sách booking để ánh xạ seat_id -> seat_number
-      const uniqueShowtimeIds = Array.from(
-        new Set(bookingsData.map((b) => b.showtime_id))
-      );
-
-      const seatPromises = uniqueShowtimeIds.map(async (stId) => {
-        try {
-          const avail = await getShowtimeSeats(stId);
-          const seatSubMap = new Map<number, Seat>();
-          avail.seats.forEach((s) => seatSubMap.set(s.seat_id, s));
-          return [stId, seatSubMap] as const;
-        } catch {
-          return [stId, new Map<number, Seat>()] as const;
-        }
-      });
-
-      const seatResults = await Promise.all(seatPromises);
-      const mainSeatMap = new Map<number, Map<number, Seat>>();
-      seatResults.forEach(([stId, subMap]) => mainSeatMap.set(stId, subMap));
-      setSeatsMapByShowtime(mainSeatMap);
     } catch (requestError) {
       setError(getApiErrorMessage(requestError, "Không thể tải danh sách vé của bạn."));
     } finally {
@@ -108,42 +57,16 @@ export function MyBookingsPage() {
     void loadData();
   }, []);
 
-  // Bổ sung thông tin chi tiết đã phân giải vào danh sách booking
-  const resolvedBookings: ResolvedBooking[] = useMemo(() => {
-    return bookings.map((booking) => {
-      const showtime = showtimesMap.get(booking.showtime_id);
-      const movie = showtime ? moviesMap.get(showtime.movie_id) : undefined;
-      const seatSubMap = seatsMapByShowtime.get(booking.showtime_id);
-
-      const seatLabels: string[] = [];
-      let calculatedTotal = 0;
-
-      for (const seatId of booking.seat_ids) {
-        const seatObj = seatSubMap?.get(seatId);
-        if (seatObj) {
-          seatLabels.push(seatObj.seat_number);
-          calculatedTotal += getSeatPrice(seatObj.seat_number);
-        } else {
-          seatLabels.push(`#${seatId}`);
-          calculatedTotal += 90000;
-        }
-      }
-
-      return {
-        booking,
-        movie,
-        showtime,
-        seatLabels,
-        totalPrice: calculatedTotal,
-      };
-    });
-  }, [bookings, moviesMap, showtimesMap, seatsMapByShowtime]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Danh sách booking đã lọc
   const filteredBookings = useMemo(() => {
-    if (statusFilter === "ALL") return resolvedBookings;
-    return resolvedBookings.filter((rb) => rb.booking.status === statusFilter);
-  }, [resolvedBookings, statusFilter]);
+    if (statusFilter === "ALL") return bookings;
+    return bookings.filter((b) => b.status === statusFilter);
+  }, [bookings, statusFilter]);
 
   function promptCancel(bookingId: number) {
     setBookingToCancel(bookingId);
@@ -172,12 +95,8 @@ export function MyBookingsPage() {
     return <Loading message="Đang tải danh sách vé của bạn..." />;
   }
 
-  const confirmedCount = resolvedBookings.filter(
-    (b) => b.booking.status === "CONFIRMED"
-  ).length;
-  const cancelledCount = resolvedBookings.filter(
-    (b) => b.booking.status === "CANCELLED"
-  ).length;
+  const confirmedCount = bookings.filter((b) => b.status === "CONFIRMED").length;
+  const cancelledCount = bookings.filter((b) => b.status === "CANCELLED").length;
 
   return (
     <div className="my-bookings-view">
@@ -248,7 +167,7 @@ export function MyBookingsPage() {
           onClick={() => setStatusFilter("ALL")}
         >
           <span>Tất cả vé</span>
-          <span className="tab-count">{resolvedBookings.length}</span>
+          <span className="tab-count">{bookings.length}</span>
         </button>
         <button
           type="button"
@@ -292,122 +211,134 @@ export function MyBookingsPage() {
         </div>
       ) : (
         <div className="booking-cards-list">
-          {filteredBookings.map(
-            ({ booking, movie, showtime, seatLabels, totalPrice }) => {
-              const meta = getMovieMeta(movie);
-              const isConfirmed = booking.status === "CONFIRMED";
+          {filteredBookings.map((booking) => {
+            const meta = getMovieMeta({
+              id: booking.movie_id ?? booking.showtime_id,
+              title: booking.movie_title,
+              poster_url: booking.poster_url,
+            });
+            const isConfirmed = booking.status === "CONFIRMED";
+            const seatLabels = booking.seat_labels ?? [];
+            const totalPrice = booking.total_amount ?? 0;
+            const startMs = booking.start_time ? Date.parse(booking.start_time) : Number.NaN;
+            const isShowtimeStarted = !Number.isNaN(startMs) && startMs <= nowMs;
 
-              return (
-                <article
-                  className={`ticket-pass-card ${!isConfirmed ? "ticket-pass-card--cancelled" : ""}`}
-                  key={booking.id}
-                >
-                  {/* Phía bên trái / Thông tin vé chính */}
-                  <div className="ticket-pass-main">
-                    <div className="ticket-pass-header">
-                      <div className="ticket-pass-header__badges">
-                        <span className="badge badge--booking-id">
-                          Mã vé: #{booking.id}
-                        </span>
-                        <span className="badge badge--age">{meta.ageRating}</span>
-                        <span className="badge badge--format">{meta.format}</span>
-                      </div>
-
-                      <div className="ticket-pass-status">
-                        {isConfirmed ? (
-                          <span className="status-pill status-pill--confirmed">
-                            <CheckCircle size={14} />
-                            <span>ĐÃ XÁC NHẬN</span>
-                          </span>
-                        ) : (
-                          <span className="status-pill status-pill--cancelled">
-                            <XCircle size={14} />
-                            <span>ĐÃ HỦY VÉ</span>
-                          </span>
-                        )}
-                      </div>
+            return (
+              <article
+                className={`ticket-pass-card ${!isConfirmed ? "ticket-pass-card--cancelled" : ""}`}
+                key={booking.id}
+              >
+                {/* Phía bên trái / Thông tin vé chính */}
+                <div className="ticket-pass-main">
+                  <div className="ticket-pass-header">
+                    <div className="ticket-pass-header__badges">
+                      <span className="badge badge--booking-id">Mã vé: #{booking.id}</span>
+                      <span className="badge badge--age">{meta.ageRating}</span>
+                      <span className="badge badge--format">{meta.format}</span>
                     </div>
 
-                    <div className="ticket-pass-movie">
-                      <img
-                        src={meta.posterUrl}
-                        alt={movie?.title ?? "Movie Poster"}
-                        className="ticket-pass-poster"
-                      />
-                      <div className="ticket-pass-movie-details">
-                        <h2 className="ticket-pass-title">
-                          {movie ? (
-                            <Link to={`/movies/${movie.id}`}>{movie.title}</Link>
-                          ) : (
-                            `Showtime #${booking.showtime_id}`
-                          )}
-                        </h2>
+                    <div className="ticket-pass-status">
+                      {isConfirmed ? (
+                        <span className="status-pill status-pill--confirmed">
+                          <CheckCircle size={14} />
+                          <span>ĐÃ XÁC NHẬN</span>
+                        </span>
+                      ) : (
+                        <span className="status-pill status-pill--cancelled">
+                          <XCircle size={14} />
+                          <span>ĐÃ HỦY VÉ</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
 
-                        <div className="ticket-pass-meta-grid">
-                          <div className="meta-cell">
-                            <span className="meta-cell__label">
-                              <MapPin size={13} /> Phòng chiếu
-                            </span>
-                            <span className="meta-cell__value">
-                              {showtime ? `Phòng ${showtime.room_name}` : "--"}
-                            </span>
-                          </div>
+                  <div className="ticket-pass-movie">
+                    <img
+                      src={meta.posterUrl}
+                      alt={booking.movie_title ?? "Movie Poster"}
+                      className="ticket-pass-poster"
+                    />
+                    <div className="ticket-pass-movie-details">
+                      <h2 className="ticket-pass-title">
+                        {booking.movie_id ? (
+                          <Link to={`/movies/${booking.movie_id}`}>
+                            {booking.movie_title ?? `Phim #${booking.movie_id}`}
+                          </Link>
+                        ) : (
+                          booking.movie_title ?? `Showtime #${booking.showtime_id}`
+                        )}
+                      </h2>
 
-                          <div className="meta-cell">
-                            <span className="meta-cell__label">
-                              <Clock size={13} /> Suất chiếu
-                            </span>
-                            <span className="meta-cell__value">
-                              {showtime ? formatDateTime(showtime.start_time) : "--"}
-                            </span>
-                          </div>
+                      <div className="ticket-pass-meta-grid">
+                        <div className="meta-cell">
+                          <span className="meta-cell__label">
+                            <MapPin size={13} /> Phòng chiếu
+                          </span>
+                          <span className="meta-cell__value">
+                            {booking.room_name ? `Phòng ${booking.room_name}` : "--"}
+                          </span>
+                        </div>
 
-                          <div className="meta-cell">
-                            <span className="meta-cell__label">
-                              <Ticket size={13} /> Ghế ngồi ({seatLabels.length})
-                            </span>
-                            <span className="meta-cell__value meta-cell__seats">
-                              {seatLabels.length > 0
-                                ? seatLabels.join(", ")
-                                : "Đã giải phóng khi hủy"}
-                            </span>
-                          </div>
+                        <div className="meta-cell">
+                          <span className="meta-cell__label">
+                            <Clock size={13} /> Suất chiếu
+                          </span>
+                          <span className="meta-cell__value">
+                            {booking.start_time ? formatDateTime(booking.start_time) : "--"}
+                          </span>
+                        </div>
 
-                          <div className="meta-cell">
-                            <span className="meta-cell__label">
-                              <Calendar size={13} /> Ngày đặt vé
-                            </span>
-                            <span className="meta-cell__value">
-                              {formatDateTime(booking.created_at)}
-                            </span>
-                          </div>
+                        <div className="meta-cell">
+                          <span className="meta-cell__label">
+                            <Ticket size={13} /> Ghế ngồi ({seatLabels.length})
+                          </span>
+                          <span className="meta-cell__value meta-cell__seats">
+                            {seatLabels.length > 0
+                              ? seatLabels.join(", ")
+                              : isConfirmed
+                              ? "--"
+                              : "Đã giải phóng khi hủy"}
+                          </span>
+                        </div>
+
+                        <div className="meta-cell">
+                          <span className="meta-cell__label">
+                            <Calendar size={13} /> Ngày đặt vé
+                          </span>
+                          <span className="meta-cell__value">
+                            {formatDateTime(booking.created_at)}
+                          </span>
                         </div>
                       </div>
                     </div>
                   </div>
+                </div>
 
-                  {/* Đường răng cưa phân cách */}
-                  <div className="ticket-pass-divider">
-                    <span className="cutout cutout--top" />
-                    <div className="dashed-line" />
-                    <span className="cutout cutout--bottom" />
+                {/* Đường răng cưa phân cách */}
+                <div className="ticket-pass-divider">
+                  <span className="cutout cutout--top" />
+                  <div className="dashed-line" />
+                  <span className="cutout cutout--bottom" />
+                </div>
+
+                {/* Phía bên phải / Cuống vé */}
+                <div className="ticket-pass-stub">
+                  <div className="stub-qr-wrapper">
+                    <QrCode size={72} className="stub-qr" />
+                    <span className="stub-serial">TICKET-{booking.id}</span>
                   </div>
 
-                  {/* Phía bên phải / Cuống vé */}
-                  <div className="ticket-pass-stub">
-                    <div className="stub-qr-wrapper">
-                      <QrCode size={72} className="stub-qr" />
-                      <span className="stub-serial">TICKET-{booking.id}</span>
-                    </div>
+                  <div className="stub-price-info">
+                    <span className="stub-price-label">
+                      {isConfirmed ? "Tổng thanh toán:" : "Giá trị đơn:"}
+                    </span>
+                    <strong className="stub-price-val">{formatCurrency(totalPrice)}</strong>
+                  </div>
 
-                    <div className="stub-price-info">
-                      <span className="stub-price-label">Tổng thanh toán:</span>
-                      <strong className="stub-price-val">
-                        {formatCurrency(totalPrice)}
-                      </strong>
-                    </div>
-
-                    {isConfirmed ? (
+                  {isConfirmed ? (
+                    isShowtimeStarted ? (
+                      <span className="stub-cancelled-label">Đã quá giờ hủy vé</span>
+                    ) : (
                       <button
                         className="button button--danger button--small button--wide"
                         type="button"
@@ -415,14 +346,14 @@ export function MyBookingsPage() {
                       >
                         Hủy đặt vé
                       </button>
-                    ) : (
-                      <span className="stub-cancelled-label">Vé không còn hiệu lực</span>
-                    )}
-                  </div>
-                </article>
-              );
-            }
-          )}
+                    )
+                  ) : (
+                    <span className="stub-cancelled-label">Vé không còn hiệu lực</span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 

@@ -12,4 +12,11 @@ export interface Booking {
   status: BookingStatus;
   created_at: string | null;
   seat_ids: number[];
+  movie_id?: number | null;
+  movie_title?: string;
+  poster_url?: string | null;
+  room_name?: string;
+  start_time?: string | null;
+  seat_labels?: string[];
+  total_amount?: number;
 }

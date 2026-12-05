@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.dependencies import CurrentAdminUser, get_catalog_service
+from app.api.dependencies import CurrentAdminUser, get_catalog_service, get_settings
 from app.application.schemas.catalog import (
     SeatAvailabilityResponse,
     SeatResponse,
@@ -12,6 +12,8 @@ from app.application.schemas.catalog import (
     ShowtimeUpdateRequest,
 )
 from app.application.services.catalog_service import CatalogService
+from app.core.config import Settings
+from app.domain.services.pricing import get_seat_price, get_seat_type
 
 router = APIRouter(prefix="/showtimes", tags=["Showtimes"])
 
@@ -59,14 +61,21 @@ def get_showtime(
 def get_showtime_seats(
     showtime_id: int,
     service: Annotated[CatalogService, Depends(get_catalog_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> SeatAvailabilityResponse:
     showtime, seats, booked_seat_ids, held_seat_ids = service.get_showtime_seats(showtime_id)
     return SeatAvailabilityResponse(
         showtime_id=showtime.id,
+        seat_hold_max_seats=settings.seat_hold_max_seats,
         seats=[
-            SeatResponse(seat_id=seat.id, seat_number=seat.label,
-                         available=seat.id not in booked_seat_ids and seat.id not in held_seat_ids,
-                         status="BOOKED" if seat.id in booked_seat_ids else "HELD" if seat.id in held_seat_ids else "AVAILABLE")
+            SeatResponse(
+                seat_id=seat.id,
+                seat_number=seat.label,
+                available=seat.id not in booked_seat_ids and seat.id not in held_seat_ids,
+                status="BOOKED" if seat.id in booked_seat_ids else "HELD" if seat.id in held_seat_ids else "AVAILABLE",
+                seat_type=get_seat_type(seat.row, seat.number),
+                price=get_seat_price(seat.row, seat.number),
+            )
             for seat in seats
         ],
     )

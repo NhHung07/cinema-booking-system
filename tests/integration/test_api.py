@@ -321,10 +321,12 @@ def test_admin_create_showtime(client: TestClient, catalog: dict[str, int], sess
 
     user_headers = _register_and_login(client, "regular_showtime@example.com")
 
+    from datetime import UTC, datetime, timedelta
+    future_start = (datetime.now(UTC) + timedelta(days=2)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     showtime_payload = {
         "movie_id": catalog["movie_id"],
         "room_name": "ROOM_1",
-        "start_time": "2026-11-01T14:00:00Z",
+        "start_time": future_start,
     }
 
     # 1. Non-admin cannot create showtime
@@ -420,13 +422,17 @@ def test_admin_update_and_delete_showtime(client: TestClient, catalog: dict[str,
     )
     admin_headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
+    from datetime import UTC, datetime, timedelta
+    start_1 = (datetime.now(UTC) + timedelta(days=2)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    start_2 = (datetime.now(UTC) + timedelta(days=2, hours=5)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
     # 1. Create a showtime
     create_resp = client.post(
         "/showtimes",
         json={
             "movie_id": catalog["movie_id"],
             "room_name": "ROOM_1",
-            "start_time": "2026-12-01T10:00:00Z",
+            "start_time": start_1,
         },
         headers=admin_headers,
     )
@@ -444,7 +450,7 @@ def test_admin_update_and_delete_showtime(client: TestClient, catalog: dict[str,
         f"/showtimes/{st_id}",
         json={
             "room_name": "ROOM_2",
-            "start_time": "2026-12-01T15:30:00Z",
+            "start_time": start_2,
         },
         headers=admin_headers,
     )
@@ -455,3 +461,145 @@ def test_admin_update_and_delete_showtime(client: TestClient, catalog: dict[str,
     del_resp = client.delete(f"/showtimes/{st_id}", headers=admin_headers)
     assert del_resp.status_code == 200
     assert client.get(f"/showtimes/{st_id}").status_code == 404
+
+
+def test_rooms_pricing_enriched_bookings_schedule_overlap_and_cancel_guards(
+    client: TestClient, catalog: dict[str, int], session_factory
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from app.core.security import hash_password
+    from app.infrastructure.database.models import SeatModel, ShowtimeModel, UserModel
+
+    with session_factory() as session:
+        session.add(SeatModel(room_name="ROOM_1", row="B", number=2))
+        admin = UserModel(
+            email="admin_rules@example.com",
+            password_hash=hash_password("adminpass123"),
+            full_name="Admin Rules",
+            role="admin",
+        )
+        session.add(admin)
+        session.commit()
+
+    # 1. GET /rooms and seat pricing metadata
+    rooms_resp = client.get("/rooms")
+    assert rooms_resp.status_code == 200
+    rooms = {r["room_name"]: r for r in rooms_resp.json()}
+    assert rooms["ROOM_1"]["total_seats"] == 3
+    assert rooms["ROOM_2"]["room_type"] == "VIP"
+
+    seats_resp = client.get(f"/showtimes/{catalog['showtime_id']}/seats")
+    assert seats_resp.status_code == 200
+    by_label = {s["seat_number"]: s for s in seats_resp.json()["seats"]}
+    assert by_label["A1"]["seat_type"] == "STANDARD" and by_label["A1"]["price"] == 90_000
+    assert by_label["B2"]["seat_type"] == "VIP" and by_label["B2"]["price"] == 110_000
+
+    # 2. Enriched /bookings/me preserves snapshot after cancellation and blocks delete on 422 (not 500)
+    user_headers = _register_and_login(client, "enriched_user@example.com")
+    booked = client.post(
+        "/bookings",
+        json={"showtime_id": catalog["showtime_id"], "seat_ids": [catalog["seat_1"]]},
+        headers=user_headers,
+    )
+    assert booked.status_code == 201
+    booking_id = booked.json()["id"]
+
+    mine = client.get("/bookings/me", headers=user_headers)
+    assert mine.status_code == 200
+    assert mine.json()[0]["movie_title"] == "Interstellar"
+    assert mine.json()[0]["seat_labels"] == ["A1"]
+    assert mine.json()[0]["total_amount"] == 90_000
+
+    assert client.delete(f"/bookings/{booking_id}", headers=user_headers).status_code == 200
+    mine_after_cancel = client.get("/bookings/me", headers=user_headers).json()[0]
+    assert mine_after_cancel["status"] == "CANCELLED"
+    assert mine_after_cancel["seat_labels"] == ["A1"]
+    assert mine_after_cancel["total_amount"] == 90_000
+
+    admin_login = client.post("/auth/login", json={"email": "admin_rules@example.com", "password": "adminpass123"})
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+    assert client.delete(f"/showtimes/{catalog['showtime_id']}", headers=admin_headers).status_code == 422
+    assert client.delete(f"/movies/{catalog['movie_id']}", headers=admin_headers).status_code == 422
+
+    # 3. Past and overlapping showtime rejection + 1500-char poster_url support
+    long_url = "https://example.com/" + ("a" * 1400) + ".jpg"
+    movie_resp = client.post(
+        "/movies",
+        json={
+            "title": "Long Poster Movie",
+            "description": "Test",
+            "duration_minutes": 120,
+            "release_date": "2026-12-10",
+            "poster_url": long_url,
+        },
+        headers=admin_headers,
+    )
+    assert movie_resp.status_code == 201
+    assert movie_resp.json()["poster_url"] == long_url
+
+    past_time = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    assert client.post(
+        "/showtimes",
+        json={"movie_id": catalog["movie_id"], "room_name": "ROOM_1", "start_time": past_time},
+        headers=admin_headers,
+    ).status_code == 422
+
+    # Showtime in catalog starts at now + 2h and Interstellar lasts 169 min -> +3h overlaps in ROOM_1
+    overlap_time = (datetime.now(UTC) + timedelta(hours=3)).isoformat()
+    assert client.post(
+        "/showtimes",
+        json={"movie_id": movie_resp.json()["id"], "room_name": "ROOM_1", "start_time": overlap_time},
+        headers=admin_headers,
+    ).status_code == 422
+
+    # 4. Cannot cancel booking after showtime started
+    future_st = client.post(
+        "/showtimes",
+        json={
+            "movie_id": movie_resp.json()["id"],
+            "room_name": "ROOM_2",
+            "start_time": (datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+        },
+        headers=admin_headers,
+    )
+    assert future_st.status_code == 201
+    st2_id = future_st.json()["id"]
+    b2 = client.post(
+        "/bookings",
+        json={"showtime_id": st2_id, "seat_ids": [catalog["seat_other_room"]]},
+        headers=user_headers,
+    )
+    assert b2.status_code == 201
+    original_showtime = client.get(f"/showtimes/{st2_id}").json()
+    move = client.put(
+        f"/showtimes/{st2_id}",
+        json={"room_name": "ROOM_2", "start_time": (datetime.now(UTC) + timedelta(days=1)).isoformat()},
+        headers=admin_headers,
+    )
+    assert move.status_code == 422
+    assert "Không thể đổi giờ" in move.json()["detail"]
+    assert client.get(f"/showtimes/{st2_id}").json() == original_showtime
+    with session_factory() as session:
+        st_model = session.get(ShowtimeModel, st2_id)
+        st_model.start_time = datetime.now(UTC) - timedelta(minutes=5)
+        session.commit()
+    assert client.delete(f"/bookings/{b2.json()['id']}", headers=user_headers).status_code == 422
+
+
+def test_openapi_and_redirects_preserve_the_gateway_prefix(client: TestClient) -> None:
+    gateway_docs = client.get("/api/docs")
+    assert gateway_docs.status_code == 200
+    assert "url: '/api/openapi.json'" in gateway_docs.text
+    schema = client.get("/api/openapi.json")
+    assert schema.status_code == 200
+    assert {"url": "/api"} in schema.json()["servers"]
+    assert "/movies" in schema.json()["paths"]
+
+    direct_docs = client.get("/docs")
+    assert direct_docs.status_code == 200
+    assert "url: '/openapi.json'" in direct_docs.text
+    assert client.get("/openapi.json").status_code == 200
+
+    redirect = client.get("/api/movies/", follow_redirects=False)
+    assert redirect.status_code == 307
+    assert redirect.headers["Location"].endswith("/api/movies")

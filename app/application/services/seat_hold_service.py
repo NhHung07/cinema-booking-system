@@ -58,8 +58,8 @@ class SeatHoldService:
                 raise SeatHoldConflictError("hold_expired", "Đã hết thời gian giữ ghế")
             if hold.status == "RELEASED":
                 raise SeatHoldConflictError("hold_released", "Lượt giữ ghế đã bị hủy")
-            BookingService.validate_selection(uow, showtime, hold.seat_ids, now)
-            booking = BookingService.persist_booking(uow, user_id, hold.showtime_id, hold.seat_ids)
+            seats = BookingService.validate_and_load_seats(uow, showtime, hold.seat_ids, now)
+            booking = BookingService.persist_booking(uow, user_id, hold.showtime_id, hold.seat_ids, seats=seats)
             assert booking.id is not None
             uow.seat_holds.confirm(hold_id, booking.id)
             uow.commit()

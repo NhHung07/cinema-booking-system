@@ -1,4 +1,4 @@
-# Pha 2: giải thích kiến trúc và đánh giá backend trên Kaggle CPU
+# Đánh giá kiến trúc backend Pha 2 trên Kaggle CPU
 
 ## Pha 2 giải quyết bài toán gì?
 
@@ -9,11 +9,11 @@ Việc luồng nghiệp vụ chạy đúng chưa cho biết hệ thống xử l�
 1. **Cache danh mục bằng Redis:** giảm việc đọc lại cùng dữ liệu phim và suất chiếu từ PostgreSQL.
 2. **Chạy hai worker API:** cho phép hai tiến trình backend cùng xử lý yêu cầu trên tài nguyên CPU được cấp.
 
-Kết hợp hai lựa chọn này tạo ra bốn cấu hình A/B/C/D. Chúng là bốn biến thể của cùng backend, được chạy lần lượt để so sánh; không phải bốn chức năng hoặc bốn hệ thống có nghiệp vụ khác nhau.
+Kết hợp hai lựa chọn này tạo ra bốn cấu hình A/B/C/D của cùng backend. So sánh B/A hoặc D/C kiểm tra tác động của Cache-Aside. So sánh C/A hoặc D/B kiểm tra tác động của số worker. [Quyết định chọn Cache-Aside](./architecture.md#adr-03--chỉ-cache-danh-mục-có-thể-chịu-độ-trễ-cập-nhật)
 
 Mục tiêu là xác định phương án phù hợp với từng loại tải: xem danh mục, đặt các ghế khác nhau, tranh cùng một ghế và tải kết hợp đọc/ghi. Các đại lượng cần so sánh gồm tốc độ hoàn thành yêu cầu, độ trễ, lỗi, số truy vấn SQL và CPU/RAM.
 
-Nghiệp vụ đặt/hủy vé, SQL, schema PostgreSQL và request/response của API được giữ nguyên trong phép so sánh chính. Pha này chưa bổ sung giữ ghế có thời hạn, thanh toán, gửi email, QR hoặc idempotency.
+Ma trận A/B/C/D cố định nghiệp vụ đặt trực tiếp, SQL, schema PostgreSQL và hợp đồng API của phiên bản được đo. Các profile sau dùng phiên bản và kịch bản tương ứng để đo riêng giới hạn tải, idempotency và khóa giữ ghế. [Profile thí nghiệm](../experiments/phase2/config.py)
 
 ## Thuật ngữ cần biết
 
@@ -161,16 +161,28 @@ Các điểm nối chính trong mã nguồn:
 - [config.py](../experiments/phase2/config.py) định nghĩa A/B/C/D và ma trận; [runner.py](../experiments/phase2/runner.py) tổ chức từng lượt.
 - [load.py](../experiments/phase2/load.py) phát request; [collect.py](../experiments/phase2/collect.py) lấy mẫu tài nguyên; [report.py](../experiments/phase2/report.py) tổng hợp kết quả.
 
-## Phần nào đã được kiểm chứng, phần nào còn cần đo?
+## Bằng chứng và kết quả đánh giá
 
-| Nội dung | Bằng chứng hiện có | Điều có thể kết luận |
-|---|---|---|
-| Chức năng và nhánh lỗi của phần triển khai | Đã ghi nhận 43 kiểm thử đạt, gồm PostgreSQL/Redis thật, cache fallback, tranh chấp hai worker và cleanup | Các trường hợp được kiểm thử hoạt động đúng trong môi trường kiểm chứng |
-| Pipeline A/B/C/D | Đã chạy đủ 16 lượt smoke với dữ liệu chuẩn trong container cục bộ giới hạn 4 CPU/8 GB; các lượt đều hợp lệ | Runner, dữ liệu, dịch vụ và xuất kết quả hoạt động xuyên suốt trong lượt kiểm tra này |
-| Chuẩn bị Kaggle | Có notebook và bootstrap; chưa có bằng chứng thực thi trực tiếp trong runtime Kaggle | Đã có công cụ chuẩn bị, chưa khẳng định cài đặt Kaggle đã được xác minh |
-| Đánh giá hiệu năng Pha 2 | Chưa có ma trận full 144 lượt trên Kaggle CPU | Chưa xác định biến thể tốt nhất hoặc mức cải thiện trên phần cứng yêu cầu |
+### Phạm vi kết quả hiện có
 
-Smoke là phép kiểm tra ngắn xem bộ thí nghiệm có chạy được hay không. Full là phép đo chính với nhiều mức tải và ba lần lặp. Việc 16 lượt smoke đạt không có nghĩa hệ thống đã đáp ứng một SLA, chịu được một số người dùng production xác định hoặc hoàn tất đánh giá Pha 2.
+| Phép đo | Lượt hợp lệ | Trạng thái do bộ tổng hợp ghi nhận | Bằng chứng |
+| --- | ---: | --- | --- |
+| Ma trận A/B/C/D trên Kaggle CPU | 144/144 | `primary_complete=true` | [Báo cáo](../report/kaggle/cinema-phase-2-cpu/phase2-results-full/report.md) · [Summary](../report/kaggle/cinema-phase-2-cpu/phase2-results-full/summary.json) |
+| D0/D1/D2 trên Kaggle CPU | 81/81 | `booking_followup_complete=true` | [Báo cáo](../report/kaggle/cinema-phase-2-booking-followup/booking-followup-results/report.md) · [Summary](../report/kaggle/cinema-phase-2-booking-followup/booking-followup-results/summary.json) |
+| Chi phí `Idempotency-Key` trên Kaggle CPU | 12/12 | `idempotency_cost_complete=true` | [Báo cáo](../report/kaggle/cinema-phase-2-booking-idempotency/idempotency-cost-results/report.md) · [Summary](../report/kaggle/cinema-phase-2-booking-idempotency/idempotency-cost-results/summary.json) |
+| Khóa theo suất và theo ghế | Chưa có kết quả trong `report/kaggle` | Có kịch bản đo H1–H3 và kiểm thử đồng thời trên PostgreSQL | [Thiết kế phép đo](#so-sánh-khóa-theo-suất-và-khóa-theo-ghế) · [Kiểm thử PostgreSQL](../tests/phase2/test_postgres.py) |
+
+Các đường dẫn kết quả trỏ vào thư mục đầu ra `report/kaggle` của những lần chạy được lưu trong workspace. Có thể đối chiếu từng nhóm ba lần lặp bằng `summary.json`, `summary.csv` hoặc `runs.csv` của bộ tương ứng.
+
+### Đánh đổi quan sát được
+
+| Quyết định | So sánh cùng phép đo | Kết quả trung vị |
+| --- | --- | --- |
+| Bật Cache-Aside cho tải đọc lặp | A và B, R1, 50 người dùng ảo, một worker | Số phản hồi/giây tăng từ **146,71** lên **260,82**. p95 của phản hồi đọc `200` giảm từ **563,7 ms** xuống **387,3 ms**. [Summary A/B/C/D](../report/kaggle/cinema-phase-2-cpu/phase2-results-full/summary.json) |
+| Bật Throttling với ngưỡng 4 yêu cầu mỗi worker | D1 và D2, R2, 100 người dùng ảo, cả hai tách session xác thực | p95 của lần đặt thành công giảm từ **1.507,6 ms** xuống **120,7 ms**. Số vé thành công/giây giảm từ **95,40** xuống **81,71**. D2 từ chối **91,76%** yêu cầu bắt đầu trong cửa sổ đo. [Summary D0/D1/D2](../report/kaggle/cinema-phase-2-booking-followup/booking-followup-results/summary.json) |
+| Ghi key để phục hồi sau mất phản hồi | D0 và D-keyed, R2, 50 người dùng ảo | Số đơn commit/giây giảm từ **139,51** xuống **116,09** khi mỗi thao tác gửi key mới. Đây là chi phí quan sát được của đường ghi, còn việc phát lại cùng key được kiểm chứng bằng kiểm thử chức năng. [Summary idempotency](../report/kaggle/cinema-phase-2-booking-idempotency/idempotency-cost-results/summary.json) · [Kiểm thử phát lại sau commit](../tests/phase2/test_postgres.py) |
+
+Kết quả R1 ủng hộ Cache-Aside cho danh mục đọc lặp trong cấu hình đã đo. D2 cho thấy p95 của nhóm thành công cần được đọc cùng tỷ lệ từ chối và số vé thành công. Mỗi so sánh dùng các biến thể trong cùng profile. Ba lần lặp cho phép mô tả trung vị và khoảng dao động. Các số đo trên Kaggle CPU áp dụng cho dải tải, snapshot mã và tài nguyên của lần đo đó.
 
 Sau khi chạy full trên Kaggle, công cụ tự tạo bảng số liệu, các tỷ lệ so sánh và biểu đồ. Phần phân tích vẫn phải giải thích số liệu: cải thiện ở kịch bản nào, tài nguyên nào trở thành giới hạn, sai số giữa các lần lặp và chi phí đánh đổi. Công cụ không tự suy diễn một kết luận kiến trúc khi thiếu dữ liệu.
 
@@ -324,7 +336,7 @@ Locust dùng `FastHttpUser` để giảm CPU của bộ tạo tải. Đây là m
 
 ## Chính sách cache và cấu hình ứng dụng
 
-Cache chỉ áp dụng cho danh mục phim và suất chiếu; không cache ghế, đơn vé hoặc người dùng. Key phân biệt toàn bộ bộ lọc và có namespace riêng cho mỗi lượt. TTL 120 giây; Redis giới hạn 128 MB với `allkeys-lru`.
+Cache áp dụng cho danh mục phim và danh sách suất chiếu. Ghế, đơn vé và tài khoản đọc từ PostgreSQL. Key phân biệt toàn bộ bộ lọc và có namespace riêng cho mỗi lượt. TTL mặc định là 120 giây. Runner cấu hình Redis thí nghiệm với giới hạn 128 MB và chính sách `allkeys-lru`. [Cache-Aside trên Microsoft Learn](https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside) · [Khởi chạy Redis thí nghiệm](../experiments/phase2/runtime.py)
 
 Redis lỗi, timeout hoặc chứa payload hỏng dẫn tới truy vấn PostgreSQL. Client không retry ngầm. Không cache 404 hoặc lỗi database. Chưa có cơ chế single-flight chống nhiều request cùng nạp lại key; các kết quả chính là kết quả sau warm-up, không đại diện cho cold-start hoặc cache stampede.
 
@@ -342,7 +354,7 @@ Redis lỗi, timeout hoặc chứa payload hỏng dẫn tới truy vấn Postgre
 
 Các profile thí nghiệm ghi đè ngân sách pool theo bảng A/B/C/D. Không cần Redis khi cache tắt. Số worker được cấu hình bằng tham số Uvicorn.
 
-`GET /health` giữ hành vi hiện tại. `GET /ready` kiểm tra PostgreSQL bằng `SELECT 1`, trả 200 hoặc 503 và không tiết lộ nội dung lỗi kết nối. Redis hỏng không làm mất readiness vì có fallback. `GET /metrics` trả 404 khi bị tắt.
+`GET /health` báo tiến trình API còn phản hồi. `GET /ready` kiểm tra PostgreSQL bằng `SELECT 1`, trả `200` hoặc `503`. Redis có đường đọc dự phòng qua PostgreSQL nên readiness chỉ phụ thuộc phép kiểm tra database. `GET /metrics` trả `404` khi tắt. [Health Endpoint Monitoring trên Microsoft Learn](https://learn.microsoft.com/en-us/azure/architecture/patterns/health-endpoint-monitoring) · [Endpoints](../app/main.py)
 
 Metrics dùng route mẫu như `/movies/{movie_id}`, không dùng ID thực tế hoặc token làm nhãn. Trong cấu hình nhiều worker, `PROMETHEUS_MULTIPROC_DIR` được thiết lập trước khi Python import ứng dụng và luôn là thư mục mới.
 
@@ -399,4 +411,4 @@ Thao tác ngắt ô notebook được chuyển tiếp tới process group của 
 
 Nếu 100 người dùng chưa gây bão hòa, kết luận chỉ có giá trị trong dải đo. Phép đo trên một máy không chứng minh horizontal scaling nhiều máy, độ trễ Internet, khả năng chịu lỗi máy chủ hoặc tính sẵn sàng cao.
 
-Repository cung cấp pipeline và kiểm thử; kết luận hiệu năng Pha 2 phải dựa trên các artifact Kaggle thực tế được tạo sau khi chạy notebook.
+Đối chiếu kết luận hiệu năng với các artifact ở mục [Bằng chứng và kết quả đánh giá](#bằng-chứng-và-kết-quả-đánh-giá). Dùng [tài liệu kiến trúc](./architecture.md) để xác định pattern và phạm vi hiện thực của từng biến thể.

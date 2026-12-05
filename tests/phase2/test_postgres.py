@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import subprocess
 import sys
-from threading import Barrier
+from threading import Barrier, Event
 from time import monotonic, sleep
 import uuid
 
@@ -45,6 +45,66 @@ def test_template_restore_preserves_every_table(database):
         assert database_fingerprint(other) == expected
     finally:
         other.dispose()
+
+
+def test_concurrent_showtime_creations_serialize_schedule_validation(database, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from fastapi.testclient import TestClient
+
+    from app.core.config import Settings
+    from app.core.security import create_access_token
+    from app.infrastructure.repositories.sqlalchemy_showtime_repository import SQLAlchemyShowtimeRepository
+    from app.main import create_app
+
+    _, _, _, engine, _ = database
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE users SET role='admin' WHERE id=1"))
+    settings = Settings(database_url=engine.url.render_as_string(hide_password=False),
+                        jwt_secret_key=uuid.uuid4().hex * 2)
+    headers = {"Authorization": "Bearer " + create_access_token(1, settings)}
+    schedule_read, allow_commit = Event(), Event()
+    original_list = SQLAlchemyShowtimeRepository.list_room_schedule
+
+    def pause_first_after_read(repository, room_name):
+        schedule = original_list(repository, room_name)
+        if not schedule_read.is_set():
+            schedule_read.set()
+            assert allow_commit.wait(timeout=10)
+        return schedule
+
+    monkeypatch.setattr(SQLAlchemyShowtimeRepository, "list_room_schedule", pause_first_after_read)
+    with engine.connect() as conn:
+        start = max(datetime.now(UTC), conn.scalar(text("SELECT max(start_time) FROM showtimes"))) + timedelta(days=1)
+    with TestClient(create_app(settings)) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        def create_showtime(movie_id, when):
+            return client.post("/showtimes", headers=headers, json={
+                "movie_id": movie_id, "room_name": "ROOM_1", "start_time": when.isoformat(),
+            })
+
+        first = pool.submit(create_showtime, 1, start)
+        try:
+            assert schedule_read.wait(timeout=5)
+            second = pool.submit(create_showtime, 2, start + timedelta(minutes=1))
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                deadline = monotonic() + 5
+                while monotonic() < deadline:
+                    if conn.scalar(text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted "
+                        "AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))"
+                    )):
+                        break
+                    sleep(.02)
+                else:
+                    pytest.fail("The competing showtime did not wait for schedule validation")
+        finally:
+            allow_commit.set()
+        assert first.result(timeout=5).status_code == 201
+        assert second.result(timeout=5).status_code == 422
+    with engine.connect() as conn:
+        assert conn.scalar(text(
+            "SELECT count(*) FROM showtimes WHERE room_name='ROOM_1' AND start_time>=:start"
+        ), {"start": start}) == 1
 
 
 def test_idempotency_migration_preserves_existing_bookings(database, tmp_path):
@@ -314,7 +374,7 @@ def test_seat_hold_migration_preserves_previous_schema_and_bookings(database, tm
     migrate(url, tmp_path / "hold-upgrade.log")
     assert database_fingerprint(engine) == before
     with engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0005_seat_holds"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0006_booking_snapshots"
 
 
 def test_two_workers_arbitrate_hold_direct_booking_and_confirmation(database, tmp_path):

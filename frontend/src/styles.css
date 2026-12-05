@@ -1536,6 +1536,16 @@ button, input, select, textarea {
 }
 
 /* Lưới sơ đồ ghế (Seat Grid) */
+.seat-selection-help {
+  margin: 0 0 1rem;
+  text-align: center;
+}
+
+.seat-grid-container--at-limit .seat-btn:is(.seat-btn--available, .seat-btn--vip):disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .seat-grid-container {
   width: 100%;
   overflow-x: auto;

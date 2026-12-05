@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Header, Request, status
 from fastapi.responses import JSONResponse
 
 from app.api.dependencies import CurrentUser, get_booking_service, get_booking_user_id
-from app.application.schemas.booking import BookingCreateRequest, BookingResponse
+from app.application.schemas.booking import BookingCreateRequest, BookingDetailResponse, BookingResponse
 from app.application.services.booking_service import BookingService
 from app.core.exceptions import IdempotencyKeyConflictError, InvalidIdempotencyKeyError
 from app.infrastructure.observability import (
@@ -59,12 +59,15 @@ def _count_keyed_outcome(outcome: str) -> None:
         BOOKING_IDEMPOTENCY.labels(outcome).inc()
 
 
-@router.get("/me", response_model=list[BookingResponse], summary="List the current user's bookings")
+@router.get("/me", response_model=list[BookingDetailResponse], summary="List the current user's bookings")
 def get_my_bookings(
     current_user: CurrentUser,
     service: Annotated[BookingService, Depends(get_booking_service)],
-) -> list[BookingResponse]:
-    return [BookingResponse.model_validate(booking) for booking in service.get_user_bookings(current_user.id)]
+) -> list[BookingDetailResponse]:
+    return [
+        BookingDetailResponse.model_validate(booking, from_attributes=True)
+        for booking in service.get_user_booking_details(current_user.id)
+    ]
 
 
 @router.get("/{booking_id}", response_model=BookingResponse, summary="Get one of your bookings")

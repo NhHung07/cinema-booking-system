@@ -189,3 +189,48 @@ def test_analytics_days_filter(client: TestClient, session_factory: Callable[[],
     assert resp_all.status_code == 200
     assert resp_all.json()["summary"]["total_revenue"] == 200000
 
+
+def test_analytics_preserves_cancelled_snapshot_and_bounds_room_window(
+    client: TestClient, session_factory: Callable[[], Session]
+) -> None:
+    setup = _setup_analytics_test_data(session_factory)
+    # Add a far-future showtime (+20 days) that should not distort 7-day occupancy denominator
+    with session_factory() as session:
+        far_st = ShowtimeModel(
+            movie_id=setup["movie1_id"],
+            room_name="ROOM_1",
+            start_time=datetime.now(UTC) + timedelta(days=20),
+        )
+        session.add(far_st)
+        session.commit()
+
+    user_login = client.post("/auth/login", json={"email": "user_analytics@example.com", "password": "userpass123"})
+    user_headers = {"Authorization": f"Bearer {user_login.json()['access_token']}"}
+    admin_login = client.post("/auth/login", json={"email": "admin_analytics@example.com", "password": "adminpass123"})
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+    # Cancel confirmed booking b1 via API
+    assert client.delete(f"/bookings/{setup['b1_id']}", headers=user_headers).status_code == 200
+
+    resp = client.get("/admin/analytics/overview?days=7", headers=admin_headers)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["summary"]["total_revenue"] == 0
+    assert body["summary"]["total_tickets"] == 0
+
+    cancelled_recent = next((b for b in body["recent_bookings"] if b["booking_id"] == setup["b1_id"]), None)
+    assert cancelled_recent is not None
+    assert cancelled_recent["status"] == "CANCELLED"
+    assert cancelled_recent["seats_count"] == 2
+    assert set(cancelled_recent["seat_labels"]) == {"A1", "B2"}
+    assert cancelled_recent["total_amount"] == 200_000
+
+    # Far-future showtime is excluded from 7-day occupancy denominator -> 1 showtime * 2 seats = 2
+    room1_7d = next(r for r in body["room_occupancy"] if r["room_name"] == "ROOM_1")
+    assert room1_7d["total_capacity"] == 2
+
+    # All-time includes both showtimes in ROOM_1 -> 2 showtimes * 2 seats = 4
+    body_all = client.get("/admin/analytics/overview?days=0", headers=admin_headers).json()
+    room1_all = next(r for r in body_all["room_occupancy"] if r["room_name"] == "ROOM_1")
+    assert room1_all["total_capacity"] == 4
+

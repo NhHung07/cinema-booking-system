@@ -10,9 +10,9 @@ export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   function handleLogout() {
-    logout();
     setMobileMenuOpen(false);
-    navigate("/login");
+    navigate("/login", { replace: true, state: null });
+    logout();
   }
 
   const closeMobileMenu = () => setMobileMenuOpen(false);

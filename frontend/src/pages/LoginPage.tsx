@@ -36,9 +36,23 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const resolveRedirect = (adminRole: boolean) => {
+    const requestedFrom = state?.from;
+    if (requestedFrom) {
+      if (adminRole && requestedFrom === "/my-bookings") {
+        return "/admin/dashboard";
+      }
+      if (!adminRole && requestedFrom.startsWith("/admin")) {
+        return "/movies";
+      }
+      return requestedFrom;
+    }
+    return adminRole ? "/admin/dashboard" : "/movies";
+  };
+
   useEffect(() => {
     if (isAuthenticated) {
-      navigate(state?.from ?? (isAdmin ? "/admin/movies/new" : "/movies"), { replace: true });
+      navigate(resolveRedirect(isAdmin), { replace: true });
     }
   }, [isAuthenticated, isAdmin, navigate, state]);
 
@@ -47,10 +61,12 @@ export function LoginPage() {
     setIsSubmitting(true);
     try {
       const token = await login({ email: loginEmail.trim(), password: loginPass });
+      let resolvedRole = token.role;
       saveToken(token.access_token, loginEmail.trim(), token.role);
 
       try {
         const user = await getMe();
+        resolvedRole = user.role;
         if (user.full_name) {
           saveToken(token.access_token, user.email, user.role, user.full_name);
         }
@@ -58,7 +74,7 @@ export function LoginPage() {
         // Fallback silently if getMe fails
       }
 
-      navigate(state?.from ?? "/movies", { replace: true });
+      navigate(resolveRedirect(resolvedRole === "admin"), { replace: true });
     } catch (requestError) {
       setError(getApiErrorMessage(requestError, "Đăng nhập không thành công. Vui lòng kiểm tra lại email và mật khẩu."));
     } finally {

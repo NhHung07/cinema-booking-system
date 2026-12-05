@@ -17,6 +17,21 @@ SQL_TIME = Histogram("cinema_sql_duration_seconds", "SQL execution duration")
 POOL_ACTIVE = Gauge("cinema_db_connections", "Checked-out API connections", multiprocess_mode="livesum")
 POOL_TIMEOUTS = Counter("cinema_db_pool_timeouts_total", "Pool acquisition timeouts")
 CACHE_OPERATIONS = Counter("cinema_cache_operations_total", "Catalog cache operations", ["outcome"])
+CACHE_CIRCUIT_TRANSITIONS = Counter(
+    "cinema_cache_circuit_transitions_total",
+    "Catalog cache circuit breaker state transitions",
+    ["from_state", "to_state"],
+)
+CACHE_CIRCUIT_STATE = Gauge(
+    "cinema_cache_circuit_state",
+    "Catalog cache circuit breaker state (0=closed, 1=half_open, 2=open)",
+    multiprocess_mode="livemax",
+)
+RATE_LIMIT_DECISIONS = Counter(
+    "cinema_rate_limit_decisions_total",
+    "Rate limit decisions",
+    ["rule", "outcome"],
+)
 WORKER_REQUESTS = Counter("cinema_worker_requests_total", "Requests by worker", ["pid"])
 BOOKING_TIMING = Histogram("cinema_booking_stage_seconds", "Booking timing by stage and outcome",
                            ["stage", "outcome"],

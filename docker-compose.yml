@@ -4,9 +4,7 @@ services:
     environment:
       POSTGRES_DB: cinema
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or the environment}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -15,28 +13,69 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-bookworm
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build: .
     environment:
-      DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/cinema
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-for-local-docker}
+      DATABASE_URL: postgresql+psycopg://postgres@postgres:5432/cinema
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or the environment}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env or the environment}
       JWT_ALGORITHM: HS256
       ACCESS_TOKEN_EXPIRE_MINUTES: 60
-      CORS_ALLOWED_ORIGINS: http://localhost:5173
+      SEAT_HOLD_MAX_SEATS: ${SEAT_HOLD_MAX_SEATS:-6}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      CATALOG_CACHE_ENABLED: ${CATALOG_CACHE_ENABLED:-true}
+      CACHE_CIRCUIT_BREAKER_ENABLED: ${CACHE_CIRCUIT_BREAKER_ENABLED:-true}
+      CACHE_CIRCUIT_BREAKER_FAILURE_THRESHOLD: ${CACHE_CIRCUIT_BREAKER_FAILURE_THRESHOLD:-5}
+      CACHE_CIRCUIT_BREAKER_RECOVERY_SECONDS: ${CACHE_CIRCUIT_BREAKER_RECOVERY_SECONDS:-15}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      FORWARDED_ALLOW_IPS: 127.0.0.1
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_AUTH_REQUESTS: ${RATE_LIMIT_AUTH_REQUESTS:-20}
+      RATE_LIMIT_BOOKING_REQUESTS: ${RATE_LIMIT_BOOKING_REQUESTS:-30}
+      RATE_LIMIT_READ_REQUESTS: ${RATE_LIMIT_READ_REQUESTS:-120}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./static/uploads:/app/static/uploads
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    ports:
-      - "5173:5173"
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+    # Let Nginx reach the API over the loopback trusted by Uvicorn.
+    network_mode: service:api
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5173/gateway-health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   postgres_data:

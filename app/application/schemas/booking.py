@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -28,3 +29,13 @@ class BookingResponse(BaseModel):
     status: BookingStatus
     created_at: datetime | None
     seat_ids: list[int]
+
+
+class BookingDetailResponse(BookingResponse):
+    movie_id: int | None = None
+    movie_title: str = "Không rõ"
+    poster_url: str | None = None
+    room_name: str = "N/A"
+    start_time: datetime | None = None
+    seat_labels: list[str] = Field(default_factory=list)
+    total_amount: int = 0
