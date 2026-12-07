@@ -49,7 +49,7 @@
 \setlist{topsep=5pt,itemsep=4pt,parsep=0pt,leftmargin=*}
 \titleformat{\section}{\sffamily\bfseries\LARGE\color{uetblue}}{\thesection.}{0.55em}{}
 \titleformat{\subsection}{\sffamily\bfseries\large\color{ink}}{\thesubsection}{0.55em}{}
-\titlespacing*{\section}{0pt}{0pt}{10pt}
+\titlespacing*{\section}{0pt}{14pt}{7pt}
 \titlespacing*{\subsection}{0pt}{12pt}{4pt}
 \captionsetup{font=small,labelfont={bf,color=uetblue},skip=6pt,hypcap=false}
 \captionsetup[table]{position=top}
@@ -72,6 +72,8 @@
 \newcommand{\srcrange}[4]{\href{\repo/blob/#1/#2\#L#3-L#4}{\nolinkurl{#2}:#3--#4}}
 \newcommand{\oldsrc}[3]{\srcrange{\phaseone}{#1}{#2}{#3}}
 \newcommand{\newsrc}[3]{\srcrange{\phasetwo}{#1}{#2}{#3}}
+\newcommand{\newfile}[1]{\href{\repo/blob/\phasetwo/#1}{\nolinkurl{#1}}}
+\newcommand{\newdir}[1]{\href{\repo/tree/\phasetwo/#1}{\nolinkurl{#1}}}
 \tikzset{
   nodebox/.style={draw=linecolor,fill=pale,rounded corners=2pt,align=center,
                   font=\sffamily\small,minimum height=9mm,inner xsep=5pt,inner ysep=4pt},
@@ -143,7 +145,7 @@ Báo cáo đối chiếu hai phiên bản qua sơ đồ triển khai, luồng gi
 
 \vspace{4mm}
 {\small\textbf{Tra cứu sơ đồ}\par
-Phase 1 (Hình~\ref{fig:context} và~\ref{fig:phase1-booking}), Phase 2 (Hình~\ref{fig:deploy}), thành phần backend (Hình~\ref{fig:components}), dữ liệu (Hình~\ref{fig:data}), giữ và xác nhận (Hình~\ref{fig:sequence}), vòng đời lượt giữ (Hình~\ref{fig:states}), tranh ghế và phát lại (Hình~\ref{fig:contention} và~\ref{fig:replay}), Cache-Aside và readiness (Hình~\ref{fig:cache-flow} và~\ref{fig:readiness}).\par}
+Phase 1 (Hình~\ref{fig:context} và~\ref{fig:phase1-booking}), Phase 2 (Hình~\ref{fig:deploy}), thành phần backend (Hình~\ref{fig:components}), dữ liệu (Hình~\ref{fig:data}), giữ và xác nhận (Hình~\ref{fig:sequence}), vòng đời lượt giữ (Hình~\ref{fig:states}), tranh ghế và phát lại (Hình~\ref{fig:contention} và~\ref{fig:replay}), thực nghiệm Kaggle (Hình~\ref{fig:full-throughput}--\ref{fig:stage-timing}).\par}
 
 \vfill
 {\small\color{muted} Mốc Phase 1 là \href{\repo/commit/\phaseone}{\code{e2328fc}} từ lần đo baseline trên Kaggle. Mốc Phase 2 là \href{\repo/commit/\phasetwo}{\code{bf0409d}}. Báo cáo dùng hai mốc này để cố định số dòng. Kết quả benchmark được đọc theo cấu hình và ảnh chụp mã riêng của từng phép đo.}
@@ -153,9 +155,7 @@ Phase 1 (Hình~\ref{fig:context} và~\ref{fig:phase1-booking}), Phase 2 (Hình~\
 \label{sec:scope}
 
 \subsection{Bài toán và phạm vi}
-Phase 1 phục vụ một vai trò là khách đặt vé. Khách duyệt phim, chọn suất, đăng nhập, đặt ghế trực tiếp và quản lý đơn của mình. Phase 2 thêm vai trò quản trị viên để cập nhật phim, lịch chiếu và xem báo cáo. Đối với khách, giao diện hiện tại tách thao tác giữ ghế có hạn khỏi thao tác xác nhận vé. Báo cáo tập trung vào các thay đổi về trách nhiệm, giao tiếp và tính nhất quán của hai phiên bản.
-
-Các mối quan tâm của khách và quản trị viên được mô tả qua góc nhìn luồng nghiệp vụ. Góc nhìn triển khai giải thích giao tiếp và phụ thuộc vận hành. Góc nhìn thành phần và dữ liệu giải thích cách chia trách nhiệm và bảo vệ tính toàn vẹn. Tổ chức báo cáo theo các góc nhìn và phân tích phương án phù hợp với đề bài Architecture Report của University of Toronto và khái niệm mô tả kiến trúc của ISO/IEC/IEEE 42010 \cite{toronto,iso}. Thiết kế dưới đây được đối chiếu với mã và tài liệu dự án.
+Phase 1 phục vụ vai trò khách đặt vé trực tiếp theo Clean Architecture và PostgreSQL. Phase 2 bổ sung vai trò quản trị viên, tách giữ ghế có hạn rồi xác nhận, phục hồi mất phản hồi, Redis và gateway Nginx. Báo cáo đối chiếu hai phiên bản qua các góc nhìn kiến trúc theo chuẩn ISO/IEC/IEEE 42010 và tinh thần ATAM \cite{toronto,iso,seiqa,atam}.
 
 \begin{minipage}{\linewidth}
 \captionof{table}{Bên liên quan và mối quan tâm dẫn dắt thiết kế}
@@ -175,11 +175,10 @@ Tách ca sử dụng khỏi adapter, cung cấp health check và thu thập số
 \end{minipage}
 
 \subsection{Chức năng có ảnh hưởng lớn}
-Ba luồng chi phối thiết kế là \textbf{duyệt danh mục}, \textbf{giữ và xác nhận ghế} và \textbf{thay đổi lịch chiếu}. Luồng thứ nhất có nhiều yêu cầu đọc lặp. Luồng thứ hai có xung đột ghi và phải xử lý kết quả chưa xác định. Luồng thứ ba sửa chính suất chiếu đang được luồng đặt vé sử dụng. Do đó quyết định cache và quyết định khóa dùng các biên khác nhau.
+Ba luồng chi phối thiết kế là \textbf{duyệt danh mục} (đọc lặp cao), \textbf{giữ và xác nhận ghế} (xung đột ghi, dễ mất phản hồi) và \textbf{thay đổi lịch chiếu} (đụng suất đang bán). Do đó quyết định cache và khóa dùng các biên khác nhau.
 
-\clearpage
 \subsection{Kịch bản thuộc tính chất lượng}
-Kịch bản nêu tác nhân, kích thích, môi trường, thành phần chịu tác động, phản ứng và thước đo. Cách mô tả này giúp nối một tiêu chí chất lượng với hành vi kiểm chứng được. Báo cáo vận dụng tư duy phân tích đánh đổi của SEI ở mức bài tập \cite{seiqa,atam}.
+Bảng~\ref{tab:scenarios} định nghĩa năm kịch bản kiểm chứng (Q1--Q5) gắn tác nhân, kích thích, phản ứng và thước đo đo được trong mã nguồn và thí nghiệm.
 
 \begin{minipage}{\linewidth}
 \captionof{table}{Kịch bản dùng để đánh giá các quyết định thiết kế}
@@ -209,7 +208,7 @@ FastAPI kiểm tra quyền theo tài khoản. Từ chối truy cập trái quy�
 \end{minipage}
 
 \subsection{Thứ tự ưu tiên}
-Q1 và Q2 được ưu tiên khi thiết kế luồng ghi, vì đặt trùng ghế hoặc tạo thêm đơn khi gửi lại sẽ làm sai kết quả nghiệp vụ. Q3 được tối ưu theo loại tải. Dữ liệu phim có thể chấp nhận độ trễ cập nhật ngắn, trong khi trạng thái ghế cần kiểm tra lại ở giao dịch. Q4 và Q5 chi phối ranh giới ingress và các phép kiểm tra tại backend. Các ngưỡng ở Q3 là ngưỡng tham chiếu thí nghiệm, áp dụng khi đọc kết quả ở Mục~\ref{sec:evaluation}.
+\textbf{Q1} và \textbf{Q2} được ưu tiên cao nhất ở luồng ghi; \textbf{Q3} tối ưu theo loại tải (cache danh mục chịu trễ ngắn, ghế kiểm tra trực tiếp trong giao dịch); \textbf{Q4} và \textbf{Q5} chi phối ingress và kiểm tra tại API. Các ngưỡng của Q3 dùng làm mốc đọc số liệu ở Mục~\ref{sec:evaluation}.
 
 \clearpage
 \section{Kiến trúc tổng thể}
@@ -217,24 +216,25 @@ Q1 và Q2 được ưu tiên khi thiết kế luồng ghi, vì đặt trùng gh�
 \subsection{Phase 1: kiến trúc cũ và luồng đặt trực tiếp}
 
 \begin{center}
+\begin{minipage}{\linewidth}\centering
 \begin{tikzpicture}[x=1cm,y=1cm]
-\tikzset{oldbox/.style={nodebox,font=\sffamily\footnotesize,minimum height=11mm},
+\tikzset{oldbox/.style={nodebox,font=\sffamily\footnotesize,minimum height=9.5mm},
          oldstore/.style={oldbox,fill=tealpale,draw=teal!55}}
 \node[oldbox,text width=6.0cm] (react) at (5.78,0)
   {\textbf{Khách đặt vé}\\React / Vite \code{:5173} chạy riêng};
-\node[oldbox,text width=6.0cm] (api) at (5.78,-1.75)
+\node[oldbox,text width=6.0cm] (api) at (5.78,-1.55)
   {\textbf{FastAPI / Uvicorn \code{:8000}}\\CORS, Bearer JWT và bốn nhóm route};
-\node[oldbox,text width=6.0cm] (app) at (5.78,-3.45)
+\node[oldbox,text width=6.0cm] (app) at (5.78,-3.10)
   {\textbf{Application}\\AuthService, CatalogService, BookingService};
-\node[oldbox,text width=4.35cm] (domain) at (2.46,-5.22)
+\node[oldbox,text width=4.35cm] (domain) at (2.46,-4.70)
   {\textbf{Domain}\\Thực thể, Repository và Unit of Work};
-\node[oldbox,text width=4.4cm] (infra) at (9.12,-5.22)
+\node[oldbox,text width=4.4cm] (infra) at (9.12,-4.70)
   {\textbf{Infrastructure}\\SQLAlchemy, session và adapter};
-\node[oldstore,text width=4.4cm] (pg) at (9.12,-6.87)
+\node[oldstore,text width=4.4cm] (pg) at (9.12,-6.20)
   {\textbf{PostgreSQL}\\Danh mục, suất, ghế và đơn};
-\coordinate (dipath) at (12.2,-5.22);
+\coordinate (dipath) at (12.2,-4.70);
 \begin{scope}[on background layer]
-  \node[boundary,dashed,fit=(api)(app)(domain)(infra)(pg)(dipath),inner xsep=14pt,inner ysep=9pt] {};
+  \node[boundary,dashed,fit=(api)(app)(domain)(infra)(pg)(dipath),inner xsep=14pt,inner ysep=8pt] {};
 \end{scope}
 \draw[arrow] (react.south) -- node[edgeword,right]{HTTP trực tiếp tới \code{:8000}} (api.north);
 \draw[arrow] (api.south) -- node[edgeword,right]{Gọi ca sử dụng} (app.north);
@@ -242,19 +242,19 @@ Q1 và Q2 được ưu tiên khi thiết kế luồng ghi, vì đặt trùng gh�
 \draw[arrow] (api.east) -| (dipath) -- node[edgeword,above]{DI} (infra.east);
 \draw[dependency] (infra.west) -- node[edgeword,above]{Hiện thực port} (domain.east);
 \draw[arrow] (infra.south) -- node[edgeword,right]{SQL} (pg.north);
-\node[edgeword,anchor=west] at (-.38,-.94) {Docker Compose};
+\node[edgeword,anchor=west] at (-.38,-.82) {Docker Compose};
 \end{tikzpicture}
-\captionof{figure}{Kiến trúc Phase 1 theo commit \code{e2328fc}}
+\captionof{figure}{Kiến trúc Phase 1 theo commit \protect\href{\repo/commit/\phaseone}{\code{e2328fc}}}
 \label{fig:context}
+\end{minipage}
 \end{center}
 
-\textbf{Phạm vi và triển khai.} Phase 1 có một vai trò khách và bốn nhóm API \code{/auth}, \code{/movies}, \code{/showtimes}, \code{/bookings}. Vite chạy riêng. Compose triển khai API và PostgreSQL. Xem \oldsrc{docker-compose.yml}{1}{30}, \oldsrc{frontend/.env.example}{1}{1}, \oldsrc{app/main.py}{64}{81} và \oldsrc{app/domain/entities/user.py}{5}{11}.
-
-\textbf{Luồng đặt vé.} Khách đọc sơ đồ ghế rồi gửi \code{POST /bookings} kèm JWT. \code{BookingService} kiểm tra suất và ghế, ghi đơn cùng các dòng ghế rồi commit và trả \code{201}. Khi DB từ chối trùng cặp suất--ghế, giao dịch rollback và API trả \code{409}. Xem \oldsrc{app/api/routes/bookings.py}{12}{25}, \oldsrc{app/application/services/booking_service.py}{17}{43}, \oldsrc{migrations/versions/0001_initial_schema.py}{78}{88} và ánh xạ lỗi tại \oldsrc{app/main.py}{32}{42}.
+\textbf{Phạm vi và luồng đặt vé.} Phase 1 phục vụ vai trò khách với bốn nhóm API \code{/auth}, \code{/movies}, \code{/showtimes}, \code{/bookings}; Vite chạy ngoài Compose gồm API và PostgreSQL. Khách gửi \code{POST /bookings} kèm JWT; \code{BookingService} kiểm tra suất và ghế, ghi đơn và commit (\code{201}) hoặc rollback nếu trùng cặp suất--ghế (\code{409}). Xem \oldsrc{docker-compose.yml}{1}{30}, \oldsrc{app/main.py}{32}{42}, \oldsrc{app/api/routes/bookings.py}{12}{25}, \oldsrc{app/application/services/booking_service.py}{17}{43} và \oldsrc{migrations/versions/0001_initial_schema.py}{78}{88}.
 
 \begin{center}
+\begin{minipage}{\linewidth}\centering
 \begin{tikzpicture}[x=1cm,y=1cm]
-\tikzset{oldflow/.style={nodebox,font=\sffamily\footnotesize,minimum height=13mm}}
+\tikzset{oldflow/.style={nodebox,font=\sffamily\footnotesize,minimum height=11.5mm}}
 \node[oldflow,text width=3.0cm] (req) at (0,0)
   {\textbf{FastAPI}\\\code{POST /bookings} + JWT};
 \node[oldflow,text width=3.0cm] (validate) at (5.45,0)
@@ -263,21 +263,24 @@ Q1 và Q2 được ưu tiên khi thiết kế luồng ghi, vì đặt trùng gh�
   {\textbf{PostgreSQL}\\Ghi đơn, ghế và áp dụng \code{UNIQUE}};
 \draw[arrow] (req.east) -- (validate.west);
 \draw[arrow] (validate.east) -- (sql.west);
-\node[blocknote,fill=tealpale,text width=3.6cm] (ok) at (9.10,-1.62)
+\node[blocknote,fill=tealpale,text width=3.6cm] (ok) at (9.10,-1.72)
   {\code{201} sau khi commit};
-\node[blocknote,text width=3.6cm] (conflict) at (3.54,-1.62)
+\node[blocknote,text width=3.6cm] (conflict) at (3.54,-1.72)
   {\code{409} sau khi rollback nếu trùng};
-\draw[arrow] (sql.south) -- ++(0,-.38) -| (ok.north);
-\draw[dependency] (sql.south) -- ++(0,-.38) -| (conflict.north);
+\draw[arrow,dashed,draw=ink!80,dash pattern=on 3.5pt off 2.5pt,line width=0.8pt]
+  ([xshift=-6mm]sql.south) -- ++(0,-.24) -| (conflict.north);
+\draw[arrow]
+  ([xshift=6mm]sql.south) -- ++(0,-.50) -| (ok.north);
 \end{tikzpicture}
 \captionof{figure}{Trình tự ghi đơn trực tiếp tại Phase 1}
 \label{fig:phase1-booking}
+\end{minipage}
 \end{center}
 
-\clearpage
 \subsection{Phase 2: kiến trúc triển khai hiện tại}
 
 \begin{center}
+\begin{minipage}{\linewidth}\centering
 \begin{tikzpicture}[x=1cm,y=1cm]
 \tikzset{overview/.style={nodebox,font=\sffamily\footnotesize,minimum height=8mm,
                           inner xsep=3pt,inner ysep=4pt}}
@@ -318,19 +321,15 @@ Q1 và Q2 được ưu tiên khi thiết kế luồng ghi, vì đặt trùng gh�
 \end{tikzpicture}
 \captionof{figure}{Kiến trúc tổng thể từ trình duyệt tới các kho dữ liệu}
 \label{fig:deploy}
+\end{minipage}
 \end{center}
 
-\textbf{Đường vào.} Axios gọi \code{/api} qua Nginx trong Compose. Nginx chuyển tiếp \code{/api/*} và \code{/static/*} tới Uvicorn qua loopback dùng chung. FastAPI định tuyến, kiểm tra JWT và phân quyền ở các endpoint bảo vệ. Rate limiter dùng bộ đếm Redis. CatalogService đi qua port riêng để đọc cache bằng adapter Redis. Sơ đồ ghế và giao dịch đặt vé đọc, ghi PostgreSQL.
+\textbf{Đường vào, triển khai và nhiều worker.} Nginx chuyển tiếp \code{/api/*} và \code{/static/*} tới Uvicorn qua loopback dùng chung và công bố cổng ngoài, còn PostgreSQL/Redis nằm ở mạng nội bộ; Compose kiểm tra PostgreSQL và Redis healthy trước API (chạy Alembic trước Uvicorn), rồi mới khởi động Nginx. FastAPI kiểm tra JWT, rate limit qua Redis, cache danh mục qua \code{CatalogCache}, còn giao dịch ghế/vé đọc ghi thẳng PostgreSQL. Khi chạy nhiều worker, mỗi tiến trình giữ pool kết nối riêng nhưng dùng chung khóa ký JWT và cùng chia sẻ ngân sách pool cũng như ranh giới sự cố của PostgreSQL.
 
-\textbf{Triển khai.} Nginx và FastAPI công bố cổng qua loopback của máy chủ. PostgreSQL và Redis dùng mạng nội bộ. Alembic nâng schema trước khi Uvicorn chạy. Compose chờ PostgreSQL và Redis healthy trước khi chạy API, rồi chờ API healthy trước khi chạy Nginx.
-
-\subsection{Khả năng triển khai nhiều worker}
-Worker dùng chung khóa ký JWT và PostgreSQL. Mỗi tiến trình giữ một pool kết nối, nên tăng worker cũng thay đổi áp lực kết nối nếu kích thước pool giữ nguyên. Phép đo A/B/C/D cố định tổng ngân sách pool. Hai worker trên một máy vẫn chia sẻ ranh giới sự cố của máy và PostgreSQL.
-
-\clearpage
 \subsection{Góc nhìn thành phần và hướng phụ thuộc}
 
 \begin{center}
+\begin{minipage}{\linewidth}\centering
 \begin{tikzpicture}[x=1cm,y=1cm]
 \node[nodebox,text width=5.1cm] (api) at (0,0)
   {\textbf{FastAPI và composition root}\\Routes, JWT, DI, ánh xạ lỗi};
@@ -351,17 +350,11 @@ Worker dùng chung khóa ký JWT và PostgreSQL. Mỗi tiến trình giữ một
 \end{tikzpicture}
 \captionof{figure}{Các lớp backend và các hợp đồng đi qua ranh giới lớp}
 \label{fig:components}
+\end{minipage}
 \end{center}
 
-\textbf{API và application.} Routes nhận HTTP, kiểm tra dữ liệu qua schema Pydantic, xác thực và ánh xạ lỗi. Composition root tạo session và lắp adapter. Các use case điều phối từng thao tác. Ví dụ \code{SeatHoldService} xác nhận lượt giữ và dùng logic ghi đơn chung của \code{BookingService}. \code{AnalyticsService} nhận repository truy vấn thống kê riêng.
+\textbf{Backend phân tầng và ranh giới kiểm thử.} Routes xác thực, kiểm tra schema Pydantic và composition root lắp Unit of Work cùng các adapter vào use case (\code{SeatHoldService} tái sử dụng logic ghi đơn của \code{BookingService}). Domain quy định thực thể, giá vé, chống trùng lịch và các port ở \newdir{app/domain/repositories}; port \code{CatalogCache} đặt tại \newdir{app/application/ports}. Nhờ đảo ngược phụ thuộc này, bật/tắt Redis không đổi hợp đồng REST và ca sử dụng kiểm thử độc lập bằng adapter giả, còn React/Axios chỉ giữ trạng thái hiển thị và vai trò điều hướng.
 
-\textbf{Domain và hạ tầng.} Domain định nghĩa thực thể \code{Booking}, \code{SeatHold}, \code{Seat}, quy tắc tính giá và kiểm tra trùng lịch. Hợp đồng repository và Unit of Work ở \path{app/domain/repositories}. Port \code{CatalogCache} nằm ở \path{app/application/ports}. Adapter hạ tầng hiện thực các hợp đồng bên trong. Unit of Work chia sẻ một phiên cho các repository tham gia một giao dịch. Kiểm thử ca sử dụng có thể thay adapter bằng repository giả.
-
-\textbf{Ranh giới trên frontend.} Trang React điều phối thao tác và trạng thái hiển thị. \code{AuthContext} giữ trạng thái xác thực và Axios gắn Bearer token. Kiểm tra route phục vụ điều hướng, còn API kiểm tra vai trò và quyền sở hữu ở bước truy cập tài nguyên. Khi hiển thị sơ đồ ghế, client dùng giá và trạng thái từ API. Các quyết định chiếm ghế được kiểm tra lại khi ghi.
-
-\textbf{Điểm mở rộng.} Bật Redis sẽ cấp adapter cache cho \code{CatalogService}. Hợp đồng REST và luồng ghi vé giữ nguyên. Việc kiểm thử theo lớp cũng theo ranh giới này. Kiểm thử use case khảo sát quy tắc nghiệp vụ bằng adapter giả, còn kiểm thử tích hợp kiểm tra ánh xạ HTTP và hành vi SQL của hiện thực cụ thể.
-
-\clearpage
 \subsection{So sánh kiến trúc cũ và mới}
 
 \begin{minipage}{\linewidth}
@@ -394,6 +387,7 @@ Phase 2 lưu quyền trong \code{users.role}, mặc định là \code{user}. Rea
 \subsection{Mô hình dữ liệu và bất biến}
 
 \begin{center}
+\begin{minipage}{\linewidth}\centering
 \begin{tikzpicture}[x=1cm,y=1cm]
 \tikzset{entity/.style={nodebox,font=\sffamily\footnotesize,minimum width=31mm}}
 \node[entity] (users) at (0,0) {\code{users}};
@@ -418,6 +412,7 @@ Phase 2 lưu quyền trong \code{users.role}, mặc định là \code{user}. Rea
 \end{tikzpicture}
 \captionof{figure}{Quan hệ nghiệp vụ chính, mũi tên đi từ bản ghi được tham chiếu}
 \label{fig:data}
+\end{minipage}
 \end{center}
 
 Hình~\ref{fig:data} tập trung vào quan hệ từ lượt giữ tới đơn và ghế. Trong schema, \code{booking\_seats} còn tham chiếu \code{showtimes}. \code{seat\_holds} và \code{booking\_idempotency} cũng tham chiếu \code{users}. Ghế vật lý và suất chiếu có trường \code{room\_name}. Tên phòng được suy ra từ danh mục ghế. Cặp suất--ghế định danh quyền sử dụng trong một suất, nên một ghế vật lý vẫn có thể được bán ở nhiều suất khác nhau.
@@ -437,11 +432,11 @@ Hủy vé giải phóng ghế và giữ lịch sử & Giao dịch xóa dòng chi
 \end{tabularx}
 \end{minipage}
 
-\clearpage
 \subsection{Hai bước giữ và xác nhận}
 
 \begin{center}
-\begin{tikzpicture}[x=1cm,y=0.66cm]
+\begin{minipage}{\linewidth}\centering
+\begin{tikzpicture}[x=1cm,y=0.60cm]
 \tikzset{party/.style={nodebox,font=\sffamily\footnotesize,inner xsep=4pt,minimum height=8mm},
          msg/.style={edgeword,font=\sffamily\scriptsize,inner sep=1pt}}
 \node[party,minimum width=23mm] at (1.12,0) {React / Axios};
@@ -482,18 +477,15 @@ Hủy vé giải phóng ghế và giữ lịch sử & Giao dịch xóa dòng chi
 \end{tikzpicture}
 \captionof{figure}{Trình tự qua Nginx với tiền tố \code{/api} trên các đường dẫn}
 \label{fig:sequence}
+\end{minipage}
 \end{center}
 
-\textbf{Giữ ghế.} API xác thực JWT, kiểm tra quyền khách và kiểm tra tập ghế. Sau khi lấy khóa, hệ thống dùng giờ PostgreSQL để kiểm tra lượt còn hiệu lực, suất chưa bắt đầu, ghế đúng phòng và quyền chiếm ghế hiện tại. Lượt mới mặc định tối đa sáu ghế, có hạn là thời điểm sớm hơn giữa 300 giây kể từ lúc giữ và giờ bắt đầu suất.
+\textbf{Giữ, xác nhận và đọc lại.} Khi giữ ghế, API lấy khóa theo đồng hồ PostgreSQL để kiểm tra suất chưa chạy, ghế đúng phòng và trạng thái trống (mặc định tối đa 6 ghế, hết hạn ở mốc sớm hơn giữa 300\,s và giờ chiếu). Khi xác nhận, giao dịch ghi \code{bookings}, \code{booking\_seats} và đổi trạng thái lượt giữ trong cùng commit; nếu mất mạng, client đọc lại \code{GET /api/seat-holds/\{id\}} hoặc \code{/active} (rate limiter trả \code{429} kèm \code{Retry-After}). Xem \newsrc{app/api/routes/seat_holds.py}{17}{47}, \newsrc{app/application/services/seat_hold_service.py}{18}{42} và \newsrc{app/application/services/seat_hold_service.py}{54}{68}.
 
-\textbf{Xác nhận và đọc lại.} Giao dịch ghi \code{bookings}, \code{booking\_seats} và cập nhật lượt giữ cùng một lần commit. Client có thể đọc lại qua \code{GET /api/seat-holds/\{id\}}. Nếu mất phản hồi ở bước tạo lượt, màn hình tra lượt đang hoạt động theo \code{showtime\_id} tại \code{GET /api/seat-holds/active}. Rate limiter có thể trả \code{429} kèm \code{Retry-After} trước khi yêu cầu vào route.
-
-{\small\textbf{Mã nguồn.} Route và mã phản hồi tại \newsrc{app/api/routes/seat_holds.py}{17}{47}. Tạo và xác nhận tại \newsrc{app/application/services/seat_hold_service.py}{18}{42} và \newsrc{app/application/services/seat_hold_service.py}{54}{68}.}\par
-
-\clearpage
 \subsection{Vòng đời lượt giữ và đơn vé}
 
 \begin{center}
+\begin{minipage}{\linewidth}\centering
 \begin{tikzpicture}[x=1cm,y=1cm]
 \node[nodebox,minimum width=31mm] (active) at (4.65,0) {\textbf{\code{ACTIVE}}};
 \node[nodebox,minimum width=31mm] (released) at (0.4,-2.2) {\code{RELEASED}};
@@ -511,15 +503,11 @@ Hủy vé giải phóng ghế và giữ lịch sử & Giao dịch xóa dòng chi
 \end{tikzpicture}
 \captionof{figure}{Trạng thái lượt giữ ghế và chuyển trạng thái của đơn vé}
 \label{fig:states}
+\end{minipage}
 \end{center}
 
-\textbf{Trạng thái lưu và trạng thái suy ra.} DB lưu \code{ACTIVE}, \code{RELEASED} và \code{CONFIRMED}. Nét đứt tới \code{EXPIRED} biểu thị trạng thái suy ra khi thời gian DB đạt \code{expires\_at}. Điều kiện đọc chỉ xem lượt \code{ACTIVE} còn hạn là đang chiếm ghế. Vì vậy sau khi hết hạn, ghế được xem là khả dụng dù bản ghi lượt giữ vẫn tồn tại để phục vụ truy vấn.
+\textbf{Trạng thái lưu và trạng thái suy ra.} DB lưu \code{ACTIVE}, \code{RELEASED} và \code{CONFIRMED}; \code{EXPIRED} là trạng thái suy ra theo đồng hồ DB so với \code{expires\_at}, nên ghế tự khả dụng lại khi quá hạn mà không cần tác vụ nền xóa dòng giữ. Khi xác nhận thành công, đơn vé sinh ra liên kết với \code{hold\_id}; nếu hủy trước giờ chiếu, đơn chuyển \code{CANCELLED}, xóa dòng \code{booking\_seats} nhưng giữ bản chụp giá/ghế. Yêu cầu xác nhận lại lượt \code{CONFIRMED} trả mã đơn cũ (\code{200}), còn lượt hết hạn/đã nhả trả \code{409}.
 
-\textbf{Hai vòng đời có liên kết.} Khi một lượt được xác nhận, giao dịch tạo đơn và chuyển lượt giữ sang \code{CONFIRMED}. Khi khách hủy đơn, hệ thống chuyển chính đơn đó sang \code{CANCELLED} và xóa các dòng \code{booking\_seats} của đơn. Liên kết với lượt giữ cũ và bản chụp dữ liệu trên đơn vẫn phục vụ lịch sử. Việc đọc lại \code{hold\_id} trả về quan hệ với đơn đã tạo. API chi tiết đơn là nơi đọc trạng thái hủy mới nhất.
-
-\textbf{Gửi lại thao tác.} Yêu cầu xác nhận lần nữa với một lượt đã hoàn tất trả về mã đơn cũ. Nếu lượt đã hết hạn hoặc đã nhả, API từ chối xác nhận với mã xung đột. Nhờ xử lý các trạng thái này trước bước chèn đơn, luồng xác nhận dùng \code{hold\_id} có quy tắc phục hồi nhất quán.
-
-\clearpage
 \section{Tính nhất quán và phục hồi khi mất phản hồi}
 \label{sec:consistency}
 \subsection{Phân xử cạnh tranh bằng khóa và ràng buộc}
@@ -549,11 +537,11 @@ Cùng key và nội dung chuẩn hóa phát lại body \code{201}. Dùng key đ�
 
 {\small\raggedright\textbf{Mã nguồn.} Khóa chủ lượt, khóa ghế và đồng hồ DB tại \newsrc{app/infrastructure/repositories/sqlalchemy_seat_hold_repository.py}{17}{41}. Khóa hàng suất tại \newsrc{app/infrastructure/repositories/sqlalchemy_showtime_repository.py}{46}{51}, ràng buộc tại \newsrc{app/infrastructure/database/models/booking.py}{28}{34}. Phát lại theo key tại \newsrc{app/api/routes/bookings.py}{25}{54} và \newsrc{app/application/services/booking_service.py}{34}{52}.\par}
 
-\clearpage
 \subsection{Tranh chấp ghế và phát lại phản hồi giữa các worker}
 
 \begin{center}
-\begin{tikzpicture}[x=1cm,y=0.86cm]
+\begin{minipage}{\linewidth}\centering
+\begin{tikzpicture}[x=1cm,y=0.80cm]
 \node[nodebox,minimum width=3.0cm] (a) at (0,0) {Worker A\\Giữ ghế A2};
 \node[nodealt,minimum width=3.0cm] (pg) at (5.75,0) {PostgreSQL\\Cùng suất chiếu};
 \node[nodebox,minimum width=3.0cm] (b) at (11.5,0) {Worker B\\Giữ ghế A2};
@@ -570,16 +558,18 @@ Cùng key và nội dung chuẩn hóa phát lại body \code{201}. Dùng key đ�
 \end{tikzpicture}
 \captionof{figure}{Hai worker xử lý yêu cầu giữ cùng một ghế}
 \label{fig:contention}
+\end{minipage}
 \end{center}
 
-Hình~\ref{fig:contention} giả định A lấy được khóa trước và commit thành công. Nếu A hoàn tác, B có thể tiếp tục giữ ghế sau khi kiểm tra lại. Nếu cả hai giao dịch chọn các tập ghế rời nhau, chúng có thể tiến hành đồng thời vì khóa ghế có phạm vi theo từng cặp suất--ghế \cite{pg}.
+Hình~\ref{fig:contention} giả định A lấy khóa trước và commit thành công; nếu A rollback, B tiếp tục giữ ghế sau khi đọc lại, còn hai tập ghế rời nhau tiến hành song song \cite{pg}.
 
 \begin{center}
+\begin{minipage}{\linewidth}\centering
 \begin{tikzpicture}[x=1cm,y=1cm]
-\node[nodebox,text width=2.9cm,minimum height=20mm] (client) at (0,0) {Client\\Đặt trực tiếp với key K};
-\node[nodebox,text width=2.9cm] (first) at (5.5,1.05) {Worker 1\\Tạo đơn};
-\node[nodebox,text width=2.9cm] (second) at (5.5,-1.05) {Worker 2\\Đọc kết quả đã lưu};
-\node[nodealt,text width=3.05cm,minimum height=20mm] (db) at (11,0) {PostgreSQL\\Lưu key, đơn và body};
+\node[nodebox,text width=2.9cm,minimum height=18mm] (client) at (0,0) {Client\\Đặt trực tiếp với key K};
+\node[nodebox,text width=2.9cm] (first) at (5.5,0.95) {Worker 1\\Tạo đơn};
+\node[nodebox,text width=2.9cm] (second) at (5.5,-0.95) {Worker 2\\Đọc kết quả đã lưu};
+\node[nodealt,text width=3.05cm,minimum height=18mm] (db) at (11,0) {PostgreSQL\\Lưu key, đơn và body};
 \draw[arrow] (client.north east) -- node[edgeword,above,sloped] {Gửi key K} (first.west);
 \draw[arrow] (client.south east) -- node[edgeword,below,sloped] {Gửi lại key K} (second.west);
 \draw[arrow] (first.east) -- node[edgeword,above,sloped] {Commit đơn} (db.north west);
@@ -587,83 +577,28 @@ Hình~\ref{fig:contention} giả định A lấy được khóa trước và com
 \end{tikzpicture}
 \captionof{figure}{Phục hồi phản hồi đặt trực tiếp sau khi đã commit}
 \label{fig:replay}
+\end{minipage}
 \end{center}
 
-Nếu phản hồi ở lần đầu bị mất, bước gửi lại ở Hình~\ref{fig:replay} có thể đến worker khác. Với cùng tài khoản, key và yêu cầu chuẩn hóa, worker đó phát lại body \code{201} và gửi header \code{Idempotency-Replayed: true}. Khi key khớp nhưng fingerprint khác, backend trả \code{409}.
+Nếu phản hồi ở lần đầu bị mất, bước gửi lại ở Hình~\ref{fig:replay} có thể đến worker khác. Với cùng tài khoản, key và yêu cầu chuẩn hóa, worker đó phát lại body \code{201} và gửi header \code{Idempotency-Replayed: true}; khi key khớp nhưng fingerprint khác, backend trả \code{409}.
 
-\clearpage
 \section{Pattern và quyết định thiết kế}
 \label{sec:patterns}
-Danh mục Azure Architecture Center trình bày các pattern theo vấn đề và đánh đổi \cite{azure}. Phần này mô tả các pattern trong bản triển khai. Phần đánh giá dùng số liệu từ các phiên bản và cấu hình đã đo trên Kaggle CPU. Repository và Unit of Work thuộc thiết kế cấu trúc và giao dịch của backend.
+Các quyết định thiết kế bám theo danh mục mẫu của Azure Architecture Center \cite{azure} và kiểm soát qua đo đạc trên Kaggle CPU. Bảng~\ref{tab:source-map} truy vết từng pattern về đúng file/dòng mã nguồn, còn Bảng~\ref{tab:adr} tóm tắt phương án loại bỏ và đánh đổi.
 
 \subsection{Cache-Aside cho dữ liệu đọc lặp}
-\textbf{Bài toán.} Danh mục phim và danh sách suất chiếu có nhiều yêu cầu giống nhau. Đọc PostgreSQL mỗi lần làm tăng tải chung với phần đặt vé.
-
-\textbf{Áp dụng.} \code{CatalogService} đọc Redis qua port \code{CatalogCache}. Khi không có dữ liệu hợp lệ, nó đọc PostgreSQL rồi thử đưa kết quả vào cache. Cập nhật danh mục có liên quan làm mất hiệu lực bản cache sau commit. TTL mặc định là 120 giây. Lỗi Redis đi theo nhánh đọc DB. TTL, key theo bộ lọc và chính sách xóa cache là các quyết định trọng yếu của Cache-Aside \cite{cache}.
-
-\textbf{Đánh đổi.} Bản cache có thể cũ trong khoảng giữa thay đổi dữ liệu và lần nạp kế tiếp. Sự cố Redis cũng có thể dồn tải đọc về DB. Vì trạng thái ghế ảnh hưởng trực tiếp đến bất biến Q1, ghế và đơn nằm trên đường đọc, ghi PostgreSQL.
+\code{CatalogService} đọc Redis qua port \code{CatalogCache} (\code{TTL = 120\,s}), fallback sang PostgreSQL rồi nạp cache khi miss và xóa cache sau commit cập nhật danh mục. Do bản cache có thể cũ tối đa 120 giây, sơ đồ ghế và đặt vé luôn đọc/ghi trực tiếp PostgreSQL để giữ bất biến \code{Q1}.
 
 \subsection{Health Endpoint Monitoring cho tín hiệu hoạt động}
-\textbf{Bài toán.} API còn trả HTTP có thể đồng thời mất kết nối tới DB.
-
-\textbf{Áp dụng.} \code{/health} báo tiến trình còn phản hồi. \code{/ready} kiểm tra PostgreSQL bằng \code{SELECT 1} và báo \code{503} nếu thất bại. Compose dùng \code{/ready} làm healthcheck API. Redis có đường đọc dự phòng nên phép kiểm tra readiness tập trung vào DB bắt buộc \cite{health}.
-
-\textbf{Đánh đổi.} Probe cho tín hiệu hữu ích về kết nối DB, đồng thời tạo thêm truy vấn định kỳ. Tính đúng đắn của thao tác đặt vé vẫn dựa vào giao dịch và kiểm thử theo kịch bản Q1, Q2.
+Endpoint \code{/health} báo tiến trình sống, còn \code{/ready} thực thi \code{SELECT 1} tới PostgreSQL và trả \code{503} khi DB lỗi để Docker Compose khởi động Nginx theo đúng thứ tự phụ thuộc (Redis đã có nhánh đọc DB dự phòng).
 
 \subsection{Throttling cho đường đặt trực tiếp}
-\textbf{Bài toán.} Dồn nhiều yêu cầu đặt trực tiếp vào worker có thể ép pool chờ hoặc tăng cạnh tranh khóa.
+Middleware đếm yêu cầu \code{POST /bookings} đang xử lý theo từng worker; khi bật (\code{> 0}) và vượt ngưỡng, hệ thống từ chối sớm với \code{503 booking\_overloaded} kèm \code{Retry-After: 1}, đánh đổi tỷ lệ từ chối lấy thời gian chờ pool và \code{p95} thấp khi tải dồn đỉnh.
 
-\textbf{Áp dụng.} Middleware đếm yêu cầu \code{POST /bookings} đang xử lý theo từng worker. Khi bật và đạt ngưỡng, middleware từ chối sớm bằng \code{503 booking\_overloaded} với \code{Retry-After: 1}. Giá trị 0 tắt cơ chế theo mặc định \cite{throttle}.
+\subsection{Circuit Breaker, Retry, Rate Limiting và Gateway}
+\textbf{Circuit Breaker \& Rate Limiting.} Mỗi worker giữ mạch riêng cho cache và rate limiter; sau 5 lỗi Redis liên tiếp, mạch mở 15 giây để cache đọc về DB còn rate limiter fail-open trước khi thăm dò đóng lại (bình thường dùng cửa sổ trượt Redis và trả \code{429} kèm \code{Retry-After}).\par
+\textbf{Retry \& Gateway.} Axios gửi lại tối đa 2 lần trên thao tác an toàn hoặc có \code{hold\_id} hoặc \code{Idempotency-Key} và tôn trọng \code{Retry-After <= 5\,s}; Nginx định tuyến \code{/api/*}, \code{/static/*}, nén gzip, giới hạn upload và phục vụ bản dựng SPA.
 
-\textbf{Đánh đổi.} Từ chối sớm giữ thời gian chờ của đường nhận tải thấp hơn, đồng thời có thể giảm số vé đi qua ở tải cao. Đánh giá ngưỡng theo số vé thành công và tỷ lệ từ chối cùng với p95. Cơ chế hiện tại áp dụng cho đường đặt trực tiếp được đo trong thí nghiệm.
-
-\clearpage
-\subsection{Circuit Breaker, Retry và gateway}
-
-\textbf{Circuit Breaker.} Mỗi worker có mạch riêng cho cache và rate limiter. Sau năm lỗi Redis liên tiếp, mạch mở 15 giây. Cache đọc từ PostgreSQL, rate limiter cho yêu cầu đi tiếp. Một lần thăm dò quyết định đóng hoặc mở lại mạch \cite{circuitbreaker}.
-
-\textbf{Retry.} Axios gửi lại tối đa hai lần trên thao tác an toàn và chờ \code{Retry-After} nếu thời gian chờ không quá 5 giây. Xác nhận dùng \code{hold\_id}. Đặt trực tiếp cần \code{Idempotency-Key}. Khi tạo lượt giữ bị mất phản hồi, màn hình cho khách kiểm tra trạng thái \cite{retry}.
-
-\textbf{Gateway.} Nginx chuyển tiếp \code{/api/*} và \code{/static/*}, nén gzip, giới hạn kích thước upload và phục vụ bản dựng Vite. FastAPI nhận tiền tố \code{/api} cho Swagger, OpenAPI và chuyển hướng \cite{gateway,staticcontent}.
-
-\textbf{Giới hạn tần suất.} Middleware dùng cửa sổ trượt Redis và trả \code{429} kèm \code{Retry-After} khi hết hạn mức. Uvicorn nhận IP do Nginx chuyển tiếp qua loopback tin cậy \cite{ratelimiting}.
-
-\subsection{Đường đọc danh mục và tín hiệu sẵn sàng}
-
-\begin{center}
-\begin{tikzpicture}[x=1cm,y=1cm]
-\node[nodebox,text width=3.0cm,minimum height=13mm] (request) at (0,0) {Yêu cầu đọc\\phim hoặc lịch chiếu};
-\node[nodebox,text width=3.0cm,minimum height=13mm] (lookup) at (5.3,0) {Tra Redis\\qua \code{CatalogCache}};
-\node[nodealt,text width=3.3cm,minimum height=13mm] (hit) at (10.85,0) {Trả dữ liệu\\đã có trong cache};
-\node[nodealt,text width=3.0cm,minimum height=13mm] (database) at (5.3,-2.25) {Đọc dữ liệu\\từ PostgreSQL};
-\node[nodebox,text width=3.3cm,minimum height=13mm] (populate) at (10.85,-2.25) {Thử nạp vào Redis\\và trả kết quả};
-\draw[arrow] (request.east) -- node[edgeword,above] {Qua API} (lookup.west);
-\draw[arrow] (lookup.east) -- node[edgeword,above] {Cache hit} (hit.west);
-\draw[arrow] (lookup.south) -- node[edgeword,right] {Cache miss hoặc lỗi} (database.north);
-\draw[arrow] (database.east) -- (populate.west);
-\end{tikzpicture}
-\captionof{figure}{Đường đọc danh mục khi tùy chọn cache được bật}
-\label{fig:cache-flow}
-\end{center}
-
-Hình~\ref{fig:cache-flow} minh họa cache hit, cache miss và Redis gặp lỗi. Khi tắt cache, service đọc PostgreSQL rồi trả kết quả. Trong đường ghi danh mục, service commit thay đổi trước khi vô hiệu hóa mục cache có liên quan. Thứ tự đó giảm khả năng lần đọc sau nạp lại giá trị cũ. TTL và lỗi khi xóa cache vẫn có thể khiến danh mục tạm thời cũ \cite{cache}.
-
-\begin{center}
-\begin{tikzpicture}[x=1cm,y=1cm]
-\node[nodebox,text width=3.10cm,minimum height=15mm] (compose) at (0,0) {Docker Compose\\Healthcheck API};
-\node[nodebox,text width=3.05cm,minimum height=15mm] (ready) at (5.5,0) {FastAPI\\\code{/ready}};
-\node[nodealt,text width=3.10cm,minimum height=15mm] (pg) at (11,0) {PostgreSQL};
-\draw[arrow] (compose.east) -- node[edgeword,above] {Gọi định kỳ} (ready.west);
-\draw[arrow] (ready.east) -- node[edgeword,above] {\code{SELECT 1}} (pg.west);
-\draw[dependency] (ready.south) |- node[pos=0.66,edgeword,below] {\code{200} hoặc \code{503}} ([yshift=-9mm]compose.south) -- (compose.south);
-\end{tikzpicture}
-\captionof{figure}{Kiểm tra readiness của container API}
-\label{fig:readiness}
-\end{center}
-
-\code{/health} báo API còn phản hồi HTTP. \code{/ready} kiểm tra PostgreSQL bằng \code{SELECT 1}. Compose dùng readiness để chờ API sẵn sàng trước khi khởi động Nginx \cite{health}.
-
-\clearpage
 \subsection{Truy vết pattern đến file và dòng mã nguồn}
 Các đường dẫn sau mở đúng vùng mã tại commit \href{\repo/commit/\phasetwo}{\code{bf0409d}}. Chọn đường dẫn tương ứng với hành vi muốn kiểm tra.
 
@@ -694,7 +629,6 @@ Nginx chuyển tiếp \code{/api/}, \code{/static/} và phục vụ SPA tại \n
 \end{tabularx}
 \end{minipage}
 
-\clearpage
 \subsection{Tổng hợp quyết định kiến trúc và đánh đổi}
 Phân tích kiến trúc theo tinh thần ATAM đòi hỏi làm rõ phương án thay thế bị loại bỏ và tác động tới các thuộc tính chất lượng \cite{atam}. Bảng~\ref{tab:adr} đối chiếu bốn quyết định cốt lõi của bản Phase 2 hiện tại.
 
@@ -708,7 +642,7 @@ Phân tích kiến trúc theo tinh thần ATAM đòi hỏi làm rõ phương án
 \midrule
 Phong cách tổ chức backend &
 Modular Monolith theo Clean Architecture trên 1 PostgreSQL. &
-Tách đa dịch vụ kết hợp Saga \cite{saga}. &
+Tách đa dịch vụ kết hợp Saga \cite{azure}. &
 Giữ ranh giới ACID gọn cho vé/ghế; đổi lại các worker dùng chung ngân sách pool và ranh giới lỗi của DB. \\
 Khóa cạnh tranh ghế &
 Khóa chia sẻ suất + \nolinkurl{pg_advisory_xact_lock} theo cặp (suất, ghế) + \code{UNIQUE}. &
@@ -720,225 +654,294 @@ Cache cả sơ đồ ghế hoặc chặn yêu cầu khi Redis lỗi. &
 Bảo toàn bất biến \code{Q1} và ổn định đường đọc; dữ liệu phim/suất có thể chậm cập nhật tối đa 120\,giây. \\
 Kiểm soát quá tải ghi &
 Throttling từ chối sớm \code{503} theo ngưỡng worker đang xử lý. &
-Queue-Based Load Leveling (\code{202} kèm polling) \cite{queue}. &
+Queue-Based Load Leveling (\code{202} kèm polling) \cite{azure}. &
 Giữ hợp đồng HTTP đồng bộ đơn giản và giữ \code{p95} thấp; chấp nhận tỷ lệ từ chối cao khi tải dồn đỉnh. \\
 \bottomrule
 \end{tabularx}
 \end{minipage}
 
-\clearpage
 \section{Kiểm chứng và đánh giá đánh đổi}
 \label{sec:evaluation}
-\subsection{Phương pháp và dữ liệu}
-Báo cáo dùng số liệu đã lưu từ ba phép đo của nhóm trên Kaggle CPU. Các profile tương ứng là \code{full}, \code{booking-followup} và \code{idempotency-cost}. Bộ phát tải Locust dựng bốn tình huống là đọc danh mục (R1), đặt ghế khác nhau (R2), tranh cùng ghế (R3) và tải hỗn hợp (R4). Ma trận chính dùng 10, 50 và 100 người dùng ảo, mỗi tổ hợp lặp ba lần. Mỗi lượt chính có 15 giây làm nóng, 45 giây đo và giai đoạn chờ các yêu cầu đang chạy kết thúc. Ngân sách pool API là tám kết nối cho mọi biến thể A/B/C/D. Các cấu hình được so sánh trong cùng phép đo và cùng mức tải. Biến thể A là mốc một worker, tắt cache trong thí nghiệm Phase 2. Phase 1 \code{e2328fc} có bộ dữ liệu và kịch bản đo riêng, nên báo cáo dùng kết quả A--D để đánh giá từng thay đổi trong cùng ma trận.
+
+\subsection{Thiết kế thực nghiệm, môi trường và dữ liệu đo}
+Thay vì chỉ dựa vào kiểm thử chức năng cục bộ, kiến trúc Phase 2 được kiểm chứng định lượng qua \textbf{237 lượt đo} trên môi trường \textbf{Kaggle CPU} (\code{Linux x86\_64}, \code{Intel Xeon @ 2.20 GHz}, giới hạn \code{4 vCPU}, \code{29,5\,GB RAM}) bằng bộ phát tải Locust cấu hình tại \newfile{experiments/phase2/config.py}. Toàn bộ phép đo dùng chung ảnh chụp mã và tập dữ liệu nền tái lập (\code{seed = 20261025}): \textbf{2.000 người dùng}, \textbf{250 phim}, \textbf{50 phòng chiếu} (200 ghế/phòng), \textbf{5.000 suất chiếu} và \textbf{100.000 đơn đặt vé nền}.
+
+Thực nghiệm kiểm soát chặt ba nhóm biến kiến trúc: số worker API (1 hoặc 2), Redis Cache-Aside và cơ chế bảo vệ đường đặt vé (tách session xác thực, giới hạn tải đồng thời, gửi \code{Idempotency-Key}). Mọi biến thể dùng chung \textbf{ngân sách tối đa 8 kết nối PostgreSQL} (\code{DB\_POOL\_SIZE = 8 / số worker}, \code{DB\_MAX\_OVERFLOW = 0}, \code{DB\_POOL\_TIMEOUT = 3\,s}) và ngưỡng timeout phía client là \code{5\,s}. Mỗi tổ hợp kịch bản và mức tải (\code{10}, \code{50}, \code{100} người dùng ảo) chạy theo chu trình \textbf{15\,s làm nóng + 45\,s cửa sổ đo chính + 10\,s thu hồi yêu cầu dở dang}, lặp lại ngẫu nhiên 3 lần và lấy \textbf{trung vị}. Vì Phase 1 \href{\repo/commit/\phaseone}{\code{e2328fc}} không chạy cùng tập dữ liệu nền, báo cáo lấy mốc \code{A} (1 worker, tắt Redis) trong cùng ma trận để định lượng từng quyết định thiết kế.
 
 \begin{minipage}{\linewidth}
-\captionof{table}{Quy mô bộ kết quả đã có tại thời điểm viết báo cáo}
+\captionof{table}{Tổng hợp ba chiến dịch thực nghiệm hợp lệ trên Kaggle CPU (237/237 lượt)}
+\label{tab:kaggle-campaigns}
 \small
-\begin{tabularx}{\linewidth}{@{}L{42mm}L{21mm}Y@{}}
+\begin{tabularx}{\linewidth}{@{}L{36mm}L{16mm}L{36mm}Y@{}}
 \toprule
-\textbf{Phép đo} & \textbf{Lượt hợp lệ} & \textbf{Biến kiểm soát và mục đích} \\
+\textbf{Chiến dịch (profile)} & \textbf{Hợp lệ} & \textbf{Kịch bản kiểm tra} & \textbf{Biến kiểm soát và mục tiêu} \\
 \midrule
-A/B/C/D & 144/144 & Một hoặc hai worker, bật hoặc tắt Redis. Cố định ngân sách pool. \\
-D0/D1/D2 & 81/81 & Hai worker và Redis. Lần lượt đổi cách dùng session xác thực và giới hạn tải. \\
-D0/D-keyed & 12/12 & Giữ cấu hình D0, kiểm tra chi phí tạo key mới trong R2. \\
+\code{full} (A/B/C/D) & 144/144 & R1 (đọc), R2 (đặt rời), R3 (tranh 1 ghế), R4 (4 đọc : 1 đặt) & Đánh giá Cache-Aside và nhân đôi worker trong cùng ngân sách 8 kết nối DB. \\
+\code{booking-followup} (D0/D1/D2) & 81/81 & R2, R3, R4 (chu kỳ user tối thiểu 0,1\,s) & Cô lập tác động của tách session xác thực (\code{D1}) và Throttling 4 req/worker (\code{D2}). \\
+\code{idempotency-cost} (D0/D-keyed) & 12/12 & R2 tại 50U và 100U (mỗi đơn gửi key mới) & Định lượng chi phí độ trễ, SQL và dung lượng lưu trữ của hợp đồng \code{Idempotency-Key}. \\
 \bottomrule
 \end{tabularx}
 \end{minipage}
 
-\subsection{Kết quả đọc danh mục và tải hỗn hợp}
-A dùng một worker và C dùng hai worker. B và D lần lượt bật Redis trên cấu hình A và C.
+\subsection{Tách tải đọc và mở rộng worker (Ma trận A/B/C/D — 144 lượt)}
+Bảng~\ref{tab:full-matrix-50-100} tổng hợp đầy đủ 4 biến thể tại hai mức tải trung bình (\code{50U}) và bão hòa (\code{100U}), ghép số liệu HTTP, truy vấn SQL, CPU trung bình và lỗi cạn kết nối pool để giải thích trực tiếp hình dạng đường cong trung vị kèm biên độ min--max của bộ kết quả \code{full} ở Hình~\ref{fig:full-throughput} và~\ref{fig:full-latency}.
+
+\begin{minipage}{\linewidth}\centering
+\captionof{table}{Chỉ số tổng hợp ma trận A/B/C/D tại mức tải 50U và 100U (trung vị 3 lần lặp)}
+\label{tab:full-matrix-50-100}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.10}
+\begin{tabular}{@{}lcrrrrrrr@{}}
+\toprule
+\textbf{Kịch bản} & \textbf{B.thể} &
+\multicolumn{1}{c}{\shortstack{\textbf{Phản hồi}\\\textbf{/giây}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{Vé}\\\textbf{/giây}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{SQL}\\\textbf{/req}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{p95 chính}\\\textbf{(ms)}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{CPU API/PG}\\\textbf{(\%)}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{Pool}\\\textbf{timeout}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{Lỗi}\\\textbf{(\%)}}} \\
+\midrule
+R1 (50U)  & A & 146,71 & —     & 0,99 & 563,7    & 106,5 / 11,9 & 40  & 0,60 \\
+R1 (50U)  & B & 260,82 & —     & 0,00 & 387,3    & 108,7 / 0,0  & 0   & 0,00 \\
+R1 (50U)  & C & 267,04 & —     & 1,00 & 347,6    & 201,9 / 21,1 & 0   & 0,00 \\
+R1 (50U)  & D & 472,07 & —     & 0,00 & 190,3    & 205,6 / 0,0  & 0   & 0,00 \\
+\addlinespace[2pt]
+R1 (100U) & A & 16,56  & —     & 0,47 & 8.916,5  & 11,6 / 0,7   & 453 & 52,63 \\
+R1 (100U) & B & 264,38 & —     & 0,00 & 887,3    & 108,8 / 0,0  & 0   & 0,00 \\
+R1 (100U) & C & 194,76 & —     & 0,98 & 758,5    & 141,1 / 14,9 & 198 & 2,23 \\
+R1 (100U) & D & 464,11 & —     & 0,00 & 487,4    & 208,0 / 0,0  & 0   & 0,00 \\
+\midrule
+R2 (50U)  & A & 72,04  & 70,27  & 8,89 & 1.110,7  & 104,5 / 13,8 & 40  & 2,42 \\
+R2 (50U)  & B & 74,62  & 74,62  & 9,00 & 1.099,0  & 111,6 / 14,8 & 0   & 0,00 \\
+R2 (50U)  & C & 131,42 & 131,42 & 9,00 & 610,1    & 201,1 / 23,8 & 0   & 0,00 \\
+R2 (50U)  & D & 131,58 & 131,58 & 9,00 & 521,1    & 201,5 / 23,7 & 0   & 0,00 \\
+\addlinespace[2pt]
+R2 (100U) & A & 24,58  & 2,09   & 1,96 & 12.366,7 & 12,1 / 0,8   & 551 & 87,36 \\
+R2 (100U) & B & 24,56  & 2,11   & 1,92 & 12.512,4 & 13,1 / 0,8   & 553 & 87,64 \\
+R2 (100U) & C & 80,47  & 60,64  & 7,76 & 3.274,0  & 92,2 / 11,5  & 453 & 24,16 \\
+R2 (100U) & D & 80,51  & 60,16  & 7,71 & 3.291,4  & 89,8 / 11,2  & 467 & 24,85 \\
+\midrule
+R3 (50U)  & A & 26,67  & 0,53   & 5,54 & 3.263,2  & 26,3 / 4,8   & 480 & 38,40 \\
+R3 (50U)  & B & 25,56  & 0,51   & 5,40 & 3.353,6  & 26,2 / 4,8   & 480 & 40,00 \\
+R3 (50U)  & C & 96,18  & 1,93   & 9,00 & 61,6     & 118,0 / 27,6 & 0   & 0,00 \\
+R3 (50U)  & D & 97,58  & 1,96   & 9,00 & 72,3     & 120,2 / 27,7 & 0   & 0,00 \\
+\addlinespace[2pt]
+R3 (100U) & A & 14,51  & 0,16   & 2,73 & 3.309,9  & 13,6 / 1,7   & 488 & 69,71 \\
+R3 (100U) & B & 14,47  & 0,16   & 2,49 & 303,9    & 13,4 / 1,5   & 506 & 72,29 \\
+R3 (100U) & C & 29,62  & 0,31   & 4,72 & 263,3    & 30,6 / 4,8   & 666 & 47,57 \\
+R3 (100U) & D & 29,20  & 0,31   & 5,41 & 252,2    & 29,7 / 5,2   & 558 & 39,86 \\
+\midrule
+R4 (50U)  & A & 123,56 & 24,36  & 2,58 & 681,3    & 106,2 / 15,8 & 40  & 0,89 \\
+R4 (50U)  & B & 175,87 & 34,58  & 1,80 & 193,2    & 111,2 / 7,4  & 0   & 0,00 \\
+R4 (50U)  & C & 214,64 & 42,98  & 2,60 & 425,7    & 199,6 / 27,0 & 0   & 0,00 \\
+R4 (50U)  & D & 289,71 & 57,38  & 1,80 & 106,5    & 202,7 / 11,5 & 0   & 0,00 \\
+\addlinespace[2pt]
+R4 (100U) & A & 17,98  & 0,64   & 0,75 & 9.026,8  & 11,6 / 0,7   & 475 & 63,70 \\
+R4 (100U) & B & 85,71  & 10,96  & 1,21 & 2.839,9  & 52,1 / 2,5   & 275 & 6,95 \\
+R4 (100U) & C & 85,13  & 13,78  & 2,21 & 3.110,3  & 71,7 / 9,3   & 405 & 12,36 \\
+R4 (100U) & D & 281,13 & 54,80  & 1,79 & 190,8    & 202,8 / 11,1 & 8   & 0,06 \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+
+{\small\color{muted}\emph{Ghi chú:} p95 đo \code{read:200} (R1/R4), \code{write:201} (R2), \code{conflict:201} thắng (R3; \code{409} đạt 3.294,8 / 3.293,2 và 6.490,1 / 6.519,2\,ms với A/B 50U/100U; 502,6 / 494,7 và 3.408,7 / 3.424,0\,ms với C/D). \code{SQL/req} thấp ở lượt bão hòa do lỗi \code{pool\_timeout} \code{500} trước SQL.}
+
 \begin{center}
-\begin{tikzpicture}[x=0.019cm,y=0.58cm]
-  \foreach \tick in {0,100,200,300,400,500} {
-    \draw[draw=linecolor!70] (\tick,0.3) -- (\tick,4.65);
-    \node[font=\sffamily\footnotesize,text=muted,below] at (\tick,0.3) {\tick};
-  }
-  \foreach \name/\y/\value/\display/\shade in {
-      A/4/146.71/{146,71}/linecolor,
-      B/3/260.82/{260,82}/uetblue,
-      C/2/267.04/{267,04}/linecolor,
-      D/1/472.07/{472,07}/uetblue%
-  } {
-    \node[anchor=east,font=\sffamily\bfseries\small] at (-9,\y) {\name};
-    \fill[\shade] (0,\y-0.28) rectangle (\value,\y+0.28);
-    \node[anchor=west,font=\sffamily\footnotesize] at (\value+4,\y) {\display};
-  }
-  \node[font=\sffamily\footnotesize,text=muted,below] at (250,-0.48) {Phản hồi/giây};
-\end{tikzpicture}
-\captionof{figure}{Tải đọc danh mục R1, 50 người dùng ảo, trung vị ba lần lặp}
-\label{fig:reads}
+\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.90\linewidth]{kaggle/cinema-phase-2-cpu/phase2-results-full/throughput.png}
+\captionof{figure}{Thông lượng hoàn thành (req/s) của ma trận A/B/C/D trên Kaggle CPU (144/144 lượt)}
+\label{fig:full-throughput}
+\end{minipage}
 \end{center}
 
-So A với B ở một worker tại mức tải R1 50 người dùng cho thấy số phản hồi/giây tăng từ 146,71 lên 260,82, còn p95 của phản hồi đọc \code{200} giảm từ 563,7 xuống 387,3\,ms. So C với D ở hai worker cho thấy số phản hồi/giây tăng từ 267,04 lên 472,07 và p95 đọc giảm từ 347,6 xuống 190,3\,ms. Ở R2 với 50 người dùng, C và D lần lượt đạt 131,42 và 131,58 vé thành công/giây (9,00~SQL/request ở cả hai), xác nhận cache danh mục không can thiệp đường ghi ghế.
+\begin{center}
+\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.90\linewidth]{kaggle/cinema-phase-2-cpu/phase2-results-full/latency.png}
+\captionof{figure}{Độ trễ phân vị p95 (ms) của các phản hồi chính trên ma trận A/B/C/D}
+\label{fig:full-latency}
+\end{minipage}
+\end{center}
+
+Từ đồ thị và số đo trên, ba cơ chế kiến trúc được kiểm chứng rõ ràng:
+\begin{itemize}
+  \item \textbf{Cache-Aside giải phóng hoàn toàn kết nối DB khỏi tải đọc lặp (\code{R1} và \code{R4}):} Khi bật Redis (\code{B, D}), \code{cache\_hit\_ratio} đạt \textbf{1,00} ở mọi lượt \code{R1} và \code{R4}, đưa truy vấn PostgreSQL của \code{R1} về \textbf{0,00 SQL/req} (\code{CPU PG = 0,0\%}) và giảm truy vấn của tải hỗn hợp \code{R4 (50U)} từ \code{2,58--2,60} xuống \code{1,80 SQL/req}. Nhờ rút tải đọc khỏi 8 kết nối DB dùng chung với luồng ghi, ở \code{R1} tại \code{100U}, \code{A} sập nặng (\code{453} pool timeouts, \code{52,63\%} lỗi \code{500}, \code{p95 = 8.916,5\,ms}); \code{B} và \code{C} đều vượt ngưỡng \code{500\,ms} của kịch bản Q3; chỉ \textbf{\code{D}} giữ được \textbf{464,11\,req/s}, \textbf{0\% lỗi} và \textbf{p95 = 487,4\,ms < 500\,ms}. Tác động này nhân mạnh trên tải hỗn hợp \code{R4} tại \code{100U}: \code{D} vẫn đạt \textbf{281,13\,req/s} và \textbf{54,80\,vé/s} (\code{0,06\%} lỗi, \code{p95 đọc = 190,8\,ms}), gấp hơn \textbf{85 lần} số vé thành công của \code{A} (\code{0,64\,vé/s}, \code{63,70\%} lỗi).
+  \item \textbf{Cache không can thiệp đường ghi rời và giá trị của việc nhân đôi worker (\code{R2}):} Trên tải đặt vé thuần \code{R2}, thông lượng giữa \code{C} và \code{D} gần như trùng khít (\code{131,42} vs \code{131,58\,vé/s} tại \code{50U}; \code{60,64} vs \code{60,16\,vé/s} tại \code{100U}; cùng \code{9,00 SQL/req}), xác nhận quyết định không cache trạng thái ghế (Bảng~\ref{tab:adr}). Ngược lại, nâng từ 1 lên 2 worker trong cùng ngân sách 8 kết nối tăng mạnh năng lực xử lý: \code{D} vượt \code{B} tới \textbf{+76,3\%} ở \code{50U} và \textbf{+28,5 lần} ở \code{100U} trên \code{R2}, do khai thác hai lõi CPU song song thay vì kẹt ở ngưỡng \code{~110\% CPU} của một worker.
+  \item \textbf{Điểm gãy cạn pool DB dưới bão hòa ghi và tranh chấp nóng (\code{R2, R3} ở \code{100U}):} Tại \code{R3 50U}, một worker (\code{A/B}) cạn pool (\code{480} timeouts, \code{38,4--40,0\%} lỗi), trong khi hai worker (\code{C/D}) vẫn xử lý \code{0\%} lỗi. Tuy nhiên khi đẩy lên \code{100U}, cả \code{C} và \code{D} đều tụt CPU API xuống \code{29,7--92,2\%} vì \textbf{453--666 yêu cầu dính \code{pool\_timeout} 3 giây} trên đường đặt vé \code{R2/R3} (riêng \code{A/B} ở \code{R3 100U} lỗi tới \code{69,7--72,3\%}). Phát hiện này dẫn trực tiếp sang chiến dịch đo sâu ở Mục~\ref{sec:eval-followup}.
+\end{itemize}
+\subsection{Phân tích nghẽn pool và đánh đổi Throttling (D0/D1/D2 — 81 lượt)}
+\label{sec:eval-followup}
+Chiến dịch \code{booking-followup} lý giải nguyên nhân cạn pool ở \code{100U} trên nền hai worker + Redis + 8 kết nối DB giữa \code{D0} (đối chứng), \code{D1} (\code{BOOKING\_SPLIT\_AUTH} trả kết nối xác thực trước khi đặt) và \code{D2}. Biến thể \code{D2} kích hoạt \code{BOOKING\_MAX\_IN\_FLIGHT\_PER\_WORKER = 4}; Bảng~\ref{tab:followup-100u} tách riêng thông lượng thực, tỷ lệ từ chối \code{503} và lỗi ở \code{100U}, còn Hình~\ref{fig:followup-latency} và~\ref{fig:stage-timing} biểu diễn độ trễ \code{p95} và thời gian từng chặng.
 
 \begin{minipage}{\linewidth}
-\captionof{table}{Tổng hợp chỉ số R1 và R4 ở tải 50 và 100 người dùng ảo (trung vị)}
-\label{tab:r1-r4-summary}
+\captionof{table}{Đối chiếu hiệu năng và tác dụng phụ của D0, D1, D2 ở mức tải bão hòa 100U}
+\label{tab:followup-100u}
 \small
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}llrrrrr@{}}
+\begin{tabular}{@{}llrrrrrr@{}}
 \toprule
 \textbf{Kịch bản} & \textbf{Biến thể} &
 \multicolumn{1}{c}{\shortstack{\textbf{Phản hồi}\\\textbf{/giây}}} &
 \multicolumn{1}{c}{\shortstack{\textbf{Vé}\\\textbf{/giây}}} &
-\multicolumn{1}{c}{\shortstack{\textbf{SQL}\\\textbf{/req}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{p95 đặt}\\\textbf{(ms)}}} &
 \multicolumn{1}{c}{\shortstack{\textbf{p95 đọc}\\\textbf{(ms)}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{Từ chối}\\\textbf{503 (\%)}}} &
 \multicolumn{1}{c}{\shortstack{\textbf{Lỗi ngoài}\\\textbf{dự kiến (\%)}}} \\
 \midrule
-R1 (50U)  & A / B & 146,71 / 260,82 & — & 0,99 / 0,00 & 563,7 / 387,3 & 0,60 / 0,00 \\
-R1 (50U)  & C / D & 267,04 / 472,07 & — & 1,00 / 0,00 & 347,6 / 190,3 & 0,00 / 0,00 \\
-R1 (100U) & A / B & 16,56 / 264,38  & — & — / 0,00    & 8.916,5 / 887,3 & 52,63 / 0,00 \\
-R1 (100U) & C / D & 194,76 / 464,11 & — & 0,98 / 0,00 & 758,5 / 487,4 & 2,23 / 0,00 \\
+R2 (100U) & D0 & 65,80  & 46,38 & 3.228,0 & — & 0,00  & 28,92 \\
+R2 (100U) & D1 & 95,40  & 95,40 & 1.507,6 & — & 0,00  & 0,00  \\
+R2 (100U) & D2 & 994,87 & 81,71 & 120,7   & — & 91,76 & 0,00  \\
 \midrule
-R4 (50U)  & A / B & 123,56 / 175,87 & 24,36 / 34,58 & 2,58 / 1,80 & 681,3 / 193,2 & 0,89 / 0,00 \\
-R4 (50U)  & C / D & 214,64 / 289,71 & 42,98 / 57,38 & 2,60 / 1,80 & 425,7 / 106,5 & 0,00 / 0,00 \\
-R4 (100U) & A / B & 17,98 / 85,71   & 0,64 / 10,96  & — / 1,21    & 9.026,8 / 2.839,9 & 63,70 / 6,95 \\
-R4 (100U) & C / D & 85,13 / 281,13  & 13,78 / 54,80 & 2,21 / 1,79 & 3.110,3 / 190,8 & 12,36 / 0,06 \\
+R3 (100U) & D0 & 27,64  & 0,29  & 312,4 / 3.473,3\textsuperscript{*} & — & 0,00  & 42,15 \\
+R3 (100U) & D1 & 75,56  & 0,76  & 275,9 / 1.271,0\textsuperscript{*} & — & 0,00  & 0,00  \\
+R3 (100U) & D2 & 717,60 & 7,16  & 84,0 / 142,2\textsuperscript{*}    & — & 91,99 & 0,00  \\
+\midrule
+R4 (100U) & D0 & 243,93 & 47,36 & 2.463,9 & 216,3 & 0,00  & 0,08  \\
+R4 (100U) & D1 & 229,40 & 44,76 & 2.319,4 & 243,4 & 0,00  & 0,00  \\
+R4 (100U) & D2 & 401,29 & 12,16 & 774,2   & 393,8 & 16,96 & 0,00  \\
 \bottomrule
 \end{tabular}
+
+\vspace{4pt}
+{\small\color{muted}\textsuperscript{*}Ở R3 ghi cặp p95 gồm \code{conflict:201} (lượt đặt thành công) / \code{conflict:409} (lượt báo trùng ghế).}
 \end{minipage}
 
-Bảng~\ref{tab:r1-r4-summary} làm rõ hai thước đo còn lại trong kịch bản Q3 là \code{SQL/request} và hành vi ở mức bão hòa 100U. Khi bật Redis (B và D), \code{cache\_hit\_ratio} đạt 1,00 ở mọi lượt R1 và R4, kéo \code{SQL/request} của R1 từ 0,99--1,00 xuống 0,00 và của tải hỗn hợp R4 (50U) từ 2,58--2,60 xuống 1,80. Ở tải 100U, biến thể A sập mạnh (tỷ lệ lỗi 52,63\% ở R1 và 63,70\% ở R4, nên chỉ số SQL trung bình của lượt lỗi không phản ánh trọn vòng đời thành công); B và C giảm lỗi nhưng p95 đọc tại R1 (887,3 và 758,5\,ms) đều vượt ngưỡng tham chiếu 500\,ms. Chỉ cấu hình D giữ được đồng thời thông lượng cao, độ tin cậy (0,00--0,06\% lỗi) và p95 đọc dưới 500\,ms ở cả R1 (487,4\,ms) lẫn R4 (190,8\,ms).
+\begin{center}
+\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.84\linewidth]{kaggle/cinema-phase-2-booking-followup/booking-followup-results/latency.png}
+\captionof{figure}{Độ trễ p95 (ms) của D0, D1 và D2 trên R2, R3 và R4}
+\label{fig:followup-latency}
+\end{minipage}
+\end{center}
 
-\clearpage
-\subsection{Kết quả đặt vé và giới hạn tải}
-Trong D0, xác thực và luồng đặt dùng chung session. D1 tách session xác thực và giải phóng nó trước khi đi vào giao dịch đặt vé. D2 giữ cách tách của D1 và giới hạn bốn yêu cầu đặt trực tiếp đang xử lý trên mỗi worker. Các biến thể cùng dùng hai worker, Redis và ngân sách pool tám kết nối.
+\begin{center}
+\begin{minipage}{\linewidth}\centering
+\begin{tikzpicture}[x=0.0086cm,y=0.52cm]
+  \foreach \tick in {0,200,400,600,800,1000} {
+    \draw[draw=linecolor!70] (\tick,0.2) -- (\tick,12.6);
+    \node[font=\sffamily\footnotesize,text=muted,below] at (\tick,0.2) {\tick};
+  }
+  \node[anchor=east,font=\sffamily\bfseries\small] at (-14,10.7) {D0};
+  \fill[uetblue] (0,11.42) rectangle (939.00,11.98);
+  \node[anchor=west,font=\sffamily\scriptsize] at (950,11.7) {\code{acquire:ok} 939,0\,ms (+ t/o 3.001,9\,ms)};
+  \fill[teal] (0,10.42) rectangle (161.95,10.98);
+  \node[anchor=west,font=\sffamily\scriptsize] at (172,10.7) {\code{hold:ok} (giữ kết nối/checkout) 162,0\,ms};
+  \fill[muted] (0,9.42) rectangle (26.57,9.98);
+  \node[anchor=west,font=\sffamily\scriptsize] at (37,9.7) {\code{booking\_service:ok} 26,6\,ms};
+
+  \node[anchor=east,font=\sffamily\bfseries\small] at (-14,6.3) {D1};
+  \fill[uetblue] (0,7.02) rectangle (360.57,7.58);
+  \node[anchor=west,font=\sffamily\scriptsize] at (372,7.3) {\code{acquire:ok} 360,6\,ms (0 timeout)};
+  \fill[teal] (0,6.02) rectangle (35.44,6.58);
+  \node[anchor=west,font=\sffamily\scriptsize] at (46,6.3) {\code{hold:ok} (mỗi checkout) 35,4\,ms};
+  \fill[muted] (0,5.02) rectangle (417.54,5.58);
+  \node[anchor=west,font=\sffamily\scriptsize] at (428,5.3) {\code{booking\_service:ok} 417,5\,ms};
+
+  \node[anchor=east,font=\sffamily\bfseries\small] at (-14,1.9) {D2};
+  \fill[uetblue] (0,2.62) rectangle (2.78,3.18);
+  \node[anchor=west,font=\sffamily\scriptsize] at (16,2.9) {\code{acquire:ok} 2,8\,ms};
+  \fill[teal] (0,1.62) rectangle (25.22,2.18);
+  \node[anchor=west,font=\sffamily\scriptsize] at (36,1.9) {\code{hold:ok} 25,2\,ms};
+  \fill[muted] (0,0.62) rectangle (44.57,1.18);
+  \node[anchor=west,font=\sffamily\scriptsize] at (56,0.9) {\code{booking\_service:ok} 44,6\,ms};
+
+  \node[font=\sffamily\footnotesize,text=muted,below] at (500,-0.6) {Thời gian trung bình mỗi chặng trong \code{booking-timing.csv} (ms)};
+\end{tikzpicture}
+\captionof{figure}{Phân rã nguyên nhân nghẽn DB pool ở mức tải R2 100U (trung vị của giá trị trung bình 3 lần lặp)}
+\label{fig:stage-timing}
+\end{minipage}
+\end{center}
+
+Số liệu từng chặng ở Hình~\ref{fig:stage-timing} cùng Bảng~\ref{tab:followup-100u} phơi bày chính xác bản chất đánh đổi giữa tách kết nối và kiểm soát nhận tải:
+\begin{itemize}
+  \item \textbf{Tách session xác thực (\code{D0 $\to$ D1}) chữa dứt điểm cạn pool nhưng chưa đủ giữ SLO độ trễ:} Ở \code{D0}, mỗi request giữ một kết nối PostgreSQL xuyên suốt từ bước kiểm tra user (\code{auth\_db}) qua bước chuyển ngữ cảnh luồng tới tận khi ghi đơn xong (\code{hold:ok = 162,0\,ms}), nên tại \code{100U} hàng đợi pool dồn lên \code{939,0\,ms} kèm \code{446} lỗi timeout (\code{3.001,9\,ms}, \code{28,92\%} lỗi ở \code{R2}; \code{42,15\%} lỗi ở \code{R3}). Khi bật \code{D1}, kết nối xác thực được trả ngay giúp thời gian giữ mỗi lượt checkout giảm gần \textbf{5 lần} (\code{35,4\,ms}), xóa sạch timeout về \textbf{0} trên cả \code{R2, R3, R4} và tăng hơn gấp đôi vé thành công ở \code{R2} (\code{46,38 $\to$ 95,40\,vé/s}). Tuy nhiên bên trong \code{booking\_service}, các luồng vẫn phải xếp hàng nội bộ chờ 4 kết nối/worker (\code{417,5\,ms}), làm \code{p95} ở \code{R2} còn \code{1.507,6\,ms} (vẫn vượt ngưỡng \code{1.000\,ms} của kịch bản Q3).
+  \item \textbf{Throttling (\code{D1 $\to$ D2}) đổi ngược giữa tải đặt phân tán (\code{R2/R4}) và tranh chấp nóng (\code{R3}):} Giới hạn 4 yêu cầu đang xử lý mỗi worker đưa chặng chờ kết nối về \textbf{2,8\,ms} (\code{acquire:ok}), kéo \code{p95} đặt vé ở \code{R2} giảm \textbf{92\%} xuống \textbf{120,7\,ms} và ở \code{R4} xuống \textbf{774,2\,ms} (đạt chuẩn Q3 \code{< 1.000\,ms}). Đổi lại, trên tải đặt phân tán \code{R2} và hỗn hợp \code{R4}, từ chối sớm \code{503} làm giảm số vé hoàn tất/giây (\code{95,40 $\to$ 81,71\,vé/s} ở \code{R2}; \code{44,76 $\to$ 12,16\,vé/s} ở \code{R4}), đồng thời trong \code{R4} các client bị từ chối nhanh lập tức quay vòng sang lượt đọc tiếp theo khiến tổng RPS đọc tăng nhẹ và kéo \code{p95 đọc} từ \code{243,4} lên \code{393,8\,ms}. Trái ngược hoàn toàn, dưới tranh chấp nóng \code{R3 100U}, việc chặn bớt \code{91,99\%} request thua từ cửa giúp mỗi giao dịch thắng giải phóng khóa ghế nhanh gấp bội, làm \textbf{lượng vé bán thành công tăng gần 10 lần} (\code{0,76 $\to$ 7,16\,vé/s}) và hạ \code{p95} phản hồi \code{409} từ \code{1.271,0} xuống \code{142,2\,ms}.
+\end{itemize}
+
+\subsection{Chi phí định lượng của hợp đồng \code{Idempotency-Key} (12 lượt)}
+Chiến dịch \code{idempotency-cost} đo kịch bản đặt rời \code{R2} ở cấu hình \code{D0} khi so giữa luồng không gửi key và luồng gửi key mới cho 100\% yêu cầu (\code{D-keyed}), phản ánh đúng trường hợp tốn kém nhất về ghi chỉ mục và bản chụp JSON.
 
 \begin{minipage}{\linewidth}
-\captionof{table}{Tải R2 với 100 người dùng ảo, trung vị ba lần lặp}
-\label{tab:load}
+\captionof{table}{Chi phí hiệu năng, SQL và lưu trữ của \code{Idempotency-Key} trên R2 (trung vị 3 lần lặp)}
+\label{tab:idempotency-cost}
 \small
-\begin{tabular}{@{}lrrrrr@{}}
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}llrrrrrr@{}}
 \toprule
-\textbf{Biến thể} & \multicolumn{1}{c}{\shortstack{\textbf{Phản hồi}\\\textbf{mỗi giây}}} &
-\multicolumn{1}{c}{\shortstack{\textbf{Vé thành công}\\\textbf{mỗi giây}}} &
-\multicolumn{1}{c}{\shortstack{\textbf{p95 của vé}\\\textbf{thành công (ms)}}} &
-\multicolumn{1}{c}{\shortstack{\textbf{Từ chối}\\\textbf{(\%)}}} &
-\multicolumn{1}{c}{\shortstack{\textbf{Lỗi ngoài}\\\textbf{dự kiến (\%)}}} \\
+\textbf{Tải} & \textbf{Biến thể} &
+\multicolumn{1}{c}{\shortstack{\textbf{Phản hồi}\\\textbf{/giây}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{Đơn commit}\\\textbf{/giây}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{SQL}\\\textbf{/req}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{p95 201}\\\textbf{(ms)}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{Lỗi ngoài}\\\textbf{dự kiến (\%)}}} &
+\multicolumn{1}{c}{\shortstack{\textbf{Bản ghi / Dung lượng}\\\textbf{bảng idempotency}}} \\
 \midrule
-D0 & 65,80 & 46,38 & 3.228,0 & 0,00 & 28,92 \\
-D1 & 95,40 & 95,40 & 1.507,6 & 0,00 & 0,00 \\
-D2 & 994,87 & 81,71 & 120,7 & 91,76 & 0,00 \\
+50U  & D0      & 139,51 & 139,51 & 9,00  & 497,6   & 0,00  & 0 / 16\,KiB \\
+50U  & D-keyed & 116,09 & 116,09 & 11,00 & 607,2   & 0,00  & 7.067 / 2,34\,MiB \\
+\midrule
+100U & D0      & 79,11  & 57,67  & 7,56  & 3.189,5 & 27,98 & 0 / 16\,KiB \\
+100U & D-keyed & 69,64  & 50,84  & 9,17  & 3.178,2 & 28,20 & 3.386 / 1,32\,MiB \\
 \bottomrule
 \end{tabular}
 \end{minipage}
 
-Đối chiếu với ngưỡng tham chiếu 1.000\,ms cho đặt ghế ở kịch bản Q3: D1 xóa hoàn toàn 28,92\% lỗi ngoài dự kiến của D0 và tăng hơn gấp đôi lượng vé thành công (46,38 lên 95,40\,vé/giây), nhưng p95 đặt thành công vẫn là 1.507,6\,ms (vượt 1.000\,ms). Khi bật Throttling (D2), p95 giảm mạnh xuống 120,7\,ms đạt chuẩn Q3 nhưng từ chối sớm 91,76\% yêu cầu đến trong cửa sổ đo, khiến thông lượng vé thành công giảm nhẹ còn 81,71\,vé/giây. Bảng~\ref{tab:load} cho thấy cấu hình giới hạn cần được chọn theo mục tiêu ưu tiên giữa thông lượng nhận đơn và SLO độ trễ.
-
-\subsection{Chi phí của hợp đồng Idempotency-Key}
-Ở R2 với 50 người dùng ảo, trung vị số đơn commit/giây giảm từ 139,51 ở D0 xuống 116,09 ở D-keyed. p95 của phản hồi \code{201} tăng từ 497,6 lên 607,2\,ms. Trong phép đo này, D-keyed gửi key mới cho mỗi thao tác, vì vậy số liệu phản ánh chi phí đường ghi key, fingerprint và body phản hồi. Lợi ích khi mất phản hồi được kiểm tra qua ca chức năng tái gửi key sau commit.
+Bảng~\ref{tab:idempotency-cost} cho thấy hai điểm thực tiễn: (1) ở \code{50U}, ghi và cập nhật khóa key tốn thêm đúng \textbf{+2 SQL/đơn}, làm thông lượng giảm \textbf{16,8\%} (\code{139,51 $\to$ 116,09\,đơn/s}), \code{p95} tăng \textbf{+109,6\,ms} (\code{+22,0\%}) và tốn \textbf{347--409\,bytes/bản ghi} kể cả chỉ mục (\code{2,45\,MB} ở \code{50U}; \code{1,38\,MB} ở \code{100U}); (2) ở \code{100U}, hàng đợi pool (\code{~3,18\,s}) lấn át chi phí ghi key và \code{idempotency\_pending = 0} dù phát sinh \code{415} lỗi \code{500}, chứng minh bản ghi key hoàn tác nguyên tử cùng giao dịch khi thất bại.
 
 \subsection{Giới hạn suy luận}
-Mỗi nhóm gồm ba lần lặp, dùng trung vị để mô tả xu hướng trong phạm vi cấu hình, ảnh chụp mã và tài nguyên đã đo. R2 đo đường đặt trực tiếp. Luồng giữ rồi xác nhận có thiết kế phép so sánh riêng H1--H3 và bằng chứng kiểm thử cạnh tranh trên PostgreSQL. Chênh lệch hiệu năng khóa toàn suất và khóa theo ghế cần số đo từ ma trận đó. Kết quả một máy cũng chỉ mô tả độ ổn định và tải trong môi trường thử nghiệm.
+Các kết quả trên cần đọc kèm bốn giới hạn: (1) mỗi tổ hợp lặp \code{3 lần}, nên số trung vị phản ánh xu hướng hành vi chứ chưa thay cho kiểm định thống kê; (2) cụm Kaggle dùng chung máy \code{4 vCPU} cho API, DB, Redis và Locust nên chưa đại diện độ trễ mạng liên node hay đa máy chủ; (3) bộ đo định lượng tập trung vào đường đặt trực tiếp \code{POST /bookings}, còn luồng giữ--xác nhận hai bước được kiểm chứng ở mức giao dịch và khung \code{H1--H3}; (4) cấu hình mặc định tắt \code{BOOKING\_SPLIT\_AUTH} và Throttling, nên triển khai thực tế cần bật tách session xác thực và chỉnh ngưỡng theo SLO mục tiêu.
 
-\clearpage
 \subsection{Truy vết yêu cầu tới kiểm thử}
 
 \begin{minipage}{\linewidth}
 \captionof{table}{Bằng chứng chức năng và hiệu năng theo kịch bản}
+\label{tab:traceability}
 \small
-\begin{tabularx}{\linewidth}{@{}L{16mm}YY@{}}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabularx}{\linewidth}{@{}L{12mm}L{78mm}Y@{}}
 \toprule
 \textbf{Mã} & \textbf{Bằng chứng trong dự án} & \textbf{Kết quả cần quan sát} \\
 \midrule
-Q1 & Kiểm thử cạnh tranh giữa hai worker và nhóm ghế giao nhau trong \path{tests/phase2/test_postgres.py}. &
-Chiếm ghế nguyên tử. Giao dịch thua hoàn tác. Hai nhóm ghế rời nhau có thể commit độc lập. \\
-Q2 & Kiểm thử giữ ghế trong \path{tests/integration/test_seat_holds.py}, đặt có key trong \path{tests/phase2/test_postgres.py} và hợp đồng HTTP Retry khi lỗi tạm thời trong \path{frontend/src/api/retry.test.ts}. &
-Xác nhận lại gắn với đơn cũ. Đặt có key phát lại kết quả sau khi mất phản hồi; client chỉ gửi lại thao tác an toàn hoặc có key. \\
-Q3 & Ma trận \code{full}, \code{booking-followup} và \code{idempotency-cost}. &
-Báo cáo p95, phản hồi, \code{SQL/request}, \code{cache\_hit\_ratio}, đơn thành công và tỷ lệ từ chối theo từng kịch bản. \\
-Q4 & \path{tests/phase2/test_catalog_cache.py}, \path{tests/phase2/test_booking_admission.py}, \path{tests/unit/test_circuit_breaker.py} và \path{tests/unit/test_rate_limit.py}. &
-Readiness phản ánh lỗi DB. Cache và Rate Limiter tự fail-open qua Circuit Breaker khi Redis lỗi; giới hạn tải áp dụng theo worker. \\
-Q5 & \path{tests/integration/test_api.py}, \path{tests/integration/test_seat_holds.py} và kiểm tra cấu hình bảo mật JWT tại \path{app/core/config.py}. &
-Kiểm tra quyền quản trị, quyền chủ đơn, giới hạn lượt giữ, băm mật khẩu Argon2 và kiểm tra độ dài khóa ký JWT. \\
+Q1 & Cạnh tranh hai worker và nhóm ghế giao nhau trong \newfile{tests/phase2/test_postgres.py}. &
+Chiếm ghế nguyên tử; giao dịch thua hoàn tác; nhóm rời commit độc lập. \\
+Q2 & Giữ ghế (\newfile{tests/integration/test_seat_holds.py}), đặt có key (\newfile{tests/phase2/test_postgres.py}), HTTP Retry (\newfile{frontend/src/api/retry.test.ts}). &
+Xác nhận lại gắn đơn cũ; đặt có key phát lại sau mất phản hồi. \\
+Q3 & Ma trận \code{full}, \code{booking-followup}, \code{idempotency-cost} cấu hình tại \newfile{experiments/phase2/config.py}. &
+p95, phản hồi, \code{SQL/req}, \code{cache\_hit\_ratio}, đơn thành công và tỷ lệ \code{503}. \\
+Q4 & \newfile{tests/phase2/test_catalog_cache.py}, \newfile{tests/phase2/test_booking_admission.py}, \newfile{tests/unit/test_circuit_breaker.py}, \newfile{tests/unit/test_rate_limit.py}. &
+Readiness phản ánh DB; Cache/Rate Limiter fail-open khi Redis lỗi; throttling theo worker. \\
+Q5 & \newfile{tests/integration/test_api.py}, \newfile{tests/integration/test_seat_holds.py} và kiểm tra khóa JWT tại \newsrc{app/core/config.py}{43}{47}. &
+Quyền quản trị, quyền chủ đơn, giới hạn giữ ghế, Argon2 và độ dài khóa JWT. \\
 \bottomrule
 \end{tabularx}
 \end{minipage}
 
-Kiểm thử tích hợp với SQLite bao phủ hợp đồng HTTP và luồng chức năng trong môi trường nhẹ. Kiểm thử PostgreSQL riêng dùng để đánh giá những hành vi phụ thuộc loại khóa và cạnh tranh giao dịch. Các kiểm thử được dẫn ở đây là bằng chứng thiết kế và phạm vi bao phủ trong dự án.
-
-\vspace{5mm}
 \section{Kết luận}
-Phase 2 kế thừa Clean Architecture và biên giao dịch PostgreSQL của Phase 1. Những thay đổi có tác động lớn nhất là phân quyền quản trị, giữ ghế có hạn, khóa theo ghế và cơ chế truy hồi kết quả. Khóa và ràng buộc duy nhất duy trì quyền chiếm ghế. Mã lượt giữ hoặc idempotency key dẫn về đơn đã được commit.
+Phase 2 kế thừa Clean Architecture và biên giao dịch PostgreSQL của Phase 1, mở rộng phân quyền quản trị, giữ ghế có hạn, khóa theo cặp suất--ghế và phục hồi kết quả qua mã lượt giữ hoặc \code{Idempotency-Key} (kiểm chứng bằng bộ test SQLite cho hợp đồng HTTP và PostgreSQL cho tranh chấp khóa). Đo kiểm trên Kaggle CPU xác nhận hiệu quả tách tải đọc của Cache-Aside, giới hạn DB pool khi bão hòa ghi, tác dụng giải phóng kết nối của \code{BOOKING\_SPLIT\_AUTH} và đánh đổi độ trễ--thông lượng của Throttling.
 
-Cache-Aside mang lại lợi ích trên đường đọc danh mục được đo. Health Endpoint Monitoring giúp phân biệt tiến trình còn phản hồi với khả năng kết nối PostgreSQL. Throttling cho thấy một phương án bảo vệ đường ghi khi tải dồn, với chi phí từ chối được đo cụ thể. Hướng kiểm chứng tiếp theo là so sánh khóa theo suất và theo ghế bằng các kịch bản H1--H3, rồi chọn cấu hình giới hạn theo mục tiêu số vé hoàn tất ở môi trường triển khai dự kiến.
-
-\clearpage
 \phantomsection
 \addcontentsline{toc}{section}{Tài liệu tham khảo}
-\begin{thebibliography}{99}
-\setlength{\itemsep}{4pt}
+\begin{thebibliography}{9}
+\setlength{\itemsep}{3pt}
 \small\raggedright
 
 \bibitem{toronto}
-University of Toronto, ECE444 Software Engineering.
-\href{https://www.eecg.utoronto.ca/~shuruiz/teaching/ECE444-2020F/proj1/Milestone5.2-ArchitectureReport.pdf}{\emph{Project 1, Milestone 5.2: Architecture Report}}.
-Mẫu yêu cầu về góc nhìn kiến trúc, phương án và đánh đổi trong học phần.
+University of Toronto, ECE444. \href{https://www.eecg.utoronto.ca/~shuruiz/teaching/ECE444-2020F/proj1/Milestone5.2-ArchitectureReport.pdf}{\emph{Project 1, Milestone 5.2: Architecture Report}}.
 
 \bibitem{iso}
-ISO/IEC/IEEE. \href{https://www.iso.org/standard/74393.html}{\emph{42010:2022, Software, systems and enterprise -- Architecture description}}. ISO, 2022. Trang giới thiệu tiêu chuẩn.
+ISO/IEC/IEEE. \href{https://www.iso.org/standard/74393.html}{\emph{42010:2022 -- Architecture description}}. ISO, 2022.
 
 \bibitem{seiqa}
-Software Engineering Institute, Carnegie Mellon University.
-\href{https://resources.sei.cmu.edu/asset_files/Presentation/2007_017_001_22589.pdf}{\emph{Software Architecture Design}}. 2007.
-Phần mô tả kịch bản thuộc tính chất lượng.
+SEI, CMU. \href{https://resources.sei.cmu.edu/asset_files/Presentation/2007_017_001_22589.pdf}{\emph{Software Architecture Design}}. 2007.
 
 \bibitem{atam}
-R. Kazman, M. Klein và P. Clements.
-\href{https://insights.sei.cmu.edu/documents/629/2000_005_001_13706.pdf}{\emph{ATAM: Method for Architecture Evaluation}}.
-CMU/SEI-2000-TR-004, 2000.
+R. Kazman, M. Klein, P. Clements. \href{https://insights.sei.cmu.edu/documents/629/2000_005_001_13706.pdf}{\emph{ATAM: Method for Architecture Evaluation}}. CMU/SEI-2000-TR-004, 2000.
 
 \bibitem{azure}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/}{\emph{Cloud design patterns}}.
-Học liệu đối chiếu các mẫu thiết kế.
-
-\bibitem{cache}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside}{\emph{Cache-Aside pattern}}.
-
-\bibitem{health}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/health-endpoint-monitoring}{\emph{Health Endpoint Monitoring pattern}}.
-
-\bibitem{throttle}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/throttling}{\emph{Throttling pattern}}.
-
-\bibitem{circuitbreaker}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker}{\emph{Circuit Breaker pattern}}.
-
-\bibitem{retry}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/retry}{\emph{Retry pattern}}.
-
-\bibitem{gateway}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/gateway-routing}{\emph{Gateway Routing pattern}} và
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/gateway-offloading}{\emph{Gateway Offloading pattern}}.
-
-\bibitem{staticcontent}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/static-content-hosting}{\emph{Static Content Hosting pattern}}.
-
-\bibitem{ratelimiting}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/rate-limiting-pattern}{\emph{Rate Limiting pattern}}.
-
-\bibitem{saga}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/saga}{\emph{Saga pattern}}.
-
-\bibitem{queue}
-Microsoft Azure Architecture Center.
-\href{https://learn.microsoft.com/en-us/azure/architecture/patterns/queue-based-load-leveling}{\emph{Queue-Based Load Leveling pattern}}.
+Microsoft Azure Architecture Center. \href{https://learn.microsoft.com/en-us/azure/architecture/patterns/}{\emph{Cloud design patterns}}.
 
 \bibitem{pg}
-PostgreSQL Global Development Group. Tài liệu PostgreSQL 16.
-\href{https://www.postgresql.org/docs/16/explicit-locking.html}{\emph{Explicit Locking}} và
-\href{https://www.postgresql.org/docs/16/ddl-constraints.html}{\emph{Constraints}}.
+PostgreSQL 16 Docs. \href{https://www.postgresql.org/docs/16/explicit-locking.html}{\emph{Explicit Locking}} và \href{https://www.postgresql.org/docs/16/ddl-constraints.html}{\emph{Constraints}}.
 
 \end{thebibliography}
 \end{document}
